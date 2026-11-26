@@ -1,0 +1,20 @@
+# ТЗ
+
+Исходные материалы от заказчика сохранены дословно. Не редактировать: интерпретации и решения пиши в [../plan/](../plan/README.md).
+
+| Страница | Что внутри |
+|---|---|
+| [full-spec.md](full-spec.md) | Полное ТЗ со скриншотами |
+| [short-spec.md](short-spec.md) | Краткое ТЗ (срок — 5 дней) |
+| [emulator-access.md](emulator-access.md) | Адрес эмулятора Keitaro и способ входа |
+
+## Скриншоты
+
+| Файл | Что на нём |
+|---|---|
+| [01-campaign-flows.png](assets/01-campaign-flows.png) | Кампания в Keitaro: вкладка Tracking и два потока. Flow 1 отправляет на google.com по фильтру страны, Flow 2 — офферы 50/50 |
+| [02-campaign-domain-group-source.png](assets/02-campaign-domain-group-source.png) | Вкладка «Общие»: домен, группа, источник, ротация потоков, модель затрат |
+| [03-creator-form-mockup.png](assets/03-creator-form-mockup.png) | Макет формы создаватора: Name, Geo, Offer с автокомплитом, кнопка Create |
+| [04-api-key-location.png](assets/04-api-key-location.png) | Где в админке Keitaro взять API-ключ и документацию (Профиль → API ключи) |
+
+Видео с работой существующего редактора: https://youtu.be/jNloscEWCjA (агент не может его посмотреть; см. открытые вопросы в плане).
