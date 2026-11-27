@@ -16,7 +16,7 @@
 |---|---|---|
 | 403 | `origin_forbidden` | Чужой Origin |
 | 404 | `campaign_not_found`, `stream_not_found`, `offer_binding_not_found` | Нет локально и нет в Keitaro |
-| 409 | `push_conflict`, `push_settling` (`context.retry_after_seconds`), `push_in_progress`, `push_outcome_unknown`, `push_failed_retryable`, `sync_in_progress`, `offer_already_bound`, `not_offer_stream`, `stream_readonly`, `offer_not_in_catalog`, `offer_not_active`, `offer_rejected` (406 от Keitaro, `context.offer_id`) | Состояние не позволяет действие |
+| 409 | `push_conflict`, `push_settling` (`context.retry_after_seconds`), `push_in_progress`, `push_outcome_unknown`, `push_failed_retryable`, `nothing_to_recheck`, `sync_in_progress`, `offer_already_bound`, `not_offer_stream`, `stream_readonly`, `offer_not_in_catalog`, `offer_not_active`, `offer_rejected` (406 от Keitaro, `context.offer_id`) | Состояние не позволяет действие |
 | 413 / 429 | `payload_too_large`, `rate_limited` | Только `client-logs` |
 | 422 | `validation_error`, `invalid_share_sum`, `empty_push_not_confirmed` | Валидация (дубли — это состояние потока: 409 `stream_readonly`) |
 | 502 | `keitaro_unavailable`, `keitaro_error`, `keitaro_auth_failed` | Ошибка Keitaro (`context.keitaro_status`, санитизированный `context.keitaro_message`) |

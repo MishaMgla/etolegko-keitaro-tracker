@@ -24,6 +24,12 @@
 
 ## Владеет
 
+```owned
+backend/app/services/shares.py
+backend/tests/unit/test_shares.py
+backend/tests/unit/test_shares_properties.py
+```
+
 - `backend/app/services/shares.py`
 - `backend/tests/unit/test_shares.py`, `backend/tests/unit/test_shares_properties.py`
 

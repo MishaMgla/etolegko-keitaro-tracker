@@ -25,6 +25,14 @@
 
 ## Владеет
 
+```owned
+backend/app/services/system.py
+backend/app/api/health.py
+backend/app/api/system.py
+backend/tests/integration/test_system.py
+backend/tests/api/test_system_api.py
+```
+
 - `backend/app/services/system.py`, `backend/app/api/health.py`, `backend/app/api/system.py`
 - `backend/tests/integration/test_system.py`, `backend/tests/api/test_system_api.py`
 

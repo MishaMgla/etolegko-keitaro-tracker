@@ -25,6 +25,11 @@
 
 ## Владеет
 
+```owned
+backend/app/services/views.py
+backend/tests/integration/test_views.py
+```
+
 - `backend/app/services/views.py`
 - `backend/tests/integration/test_views.py`
 

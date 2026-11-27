@@ -1,0 +1,65 @@
+# W4-06 Бэкап и восстановление
+
+| | |
+|---|---|
+| Статус | todo |
+| Волна | 4 |
+| Сложность | S |
+| Требования PRD | NFR-12 |
+| Задачи техплана | T6.5 |
+
+## Контекст
+
+Черновики, архив и pin есть только у нас — их потеря необратима. Бэкап делается через SQLite Online Backup API: корректно при работающем бэкенде в режиме WAL (простое копирование файла может потерять данные).
+
+**Прочитай перед началом:**
+- `AGENTS.md`
+- `docs/implementation/stage-6-quality-release.md` — T6.5
+- `backend/app/config.py` (пути БД), `Makefile`
+
+## Цель
+
+`make backup` делает консистентную копию; восстановление из неё возвращает все локальные данные.
+
+## Владеет
+
+```owned
+scripts/backup.py
+Makefile
+backend/tests/integration/test_backup.py
+```
+
+- `scripts/backup.py`, цель `backup` в `Makefile`
+- `backend/tests/integration/test_backup.py`
+
+## План
+
+- [ ] 1. `scripts/backup.py [--profile P] [--out DIR]`: путь БД из `Settings`, `sqlite3.connect(src).backup(dst)`, имя `backups/<profile>-<YYYYMMDD-HHMMSS>.db`, вывод пути; ошибка, если БД нет.
+- [ ] 2. Цель `make backup` (в Docker — через `docker compose exec backend python /app/scripts/backup.py`, локально — напрямую; описать оба в справке скрипта).
+- [ ] 3. Тест, `verify`.
+
+## Тесты
+
+`tests/integration/test_backup.py`: приложение запущено (lifespan), в БД — черновик (Add), архивная строка, pin и `pending` публикация; во время открытой `read_session` выполняется backup → поднять второй экземпляр приложения на копии в другом `DATA_DIR` → `stream_view` возвращает те же строки, pin, `push.outcome_unknown=True`.
+
+## verify
+
+```bash verify
+(cd backend && uv run pytest tests/integration/test_backup.py -q)
+(cd backend && uv run ruff check ../scripts/backup.py tests)
+```
+
+## Критерии приёмки
+
+- [ ] Тест существует и проходит.
+- [ ] `verify` проходит целиком.
+- [ ] Изменены только файлы из «Владеет».
+- [ ] Бэкап не останавливает работающее приложение.
+
+## Блокеры
+
+_(пусто)_
+
+## Журнал
+
+_(пусто)_

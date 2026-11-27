@@ -23,6 +23,11 @@
 
 ## Владеет
 
+```owned
+backend/app/metrics.py
+backend/tests/integration/test_metrics.py
+```
+
 - `backend/app/metrics.py`
 - `backend/tests/integration/test_metrics.py`
 

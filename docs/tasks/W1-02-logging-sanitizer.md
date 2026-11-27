@@ -23,6 +23,12 @@
 
 ## Владеет
 
+```owned
+backend/app/logging.py
+backend/tests/unit/test_sanitizer.py
+backend/tests/integration/test_logging_output.py
+```
+
 - `backend/app/logging.py`
 - `backend/tests/unit/test_sanitizer.py`, `backend/tests/integration/test_logging_output.py`
 

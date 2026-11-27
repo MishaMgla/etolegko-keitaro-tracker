@@ -25,6 +25,12 @@
 
 ## Владеет
 
+```owned
+backend/app/services/editor.py
+backend/tests/integration/test_editor.py
+backend/tests/integration/test_editor_history.py
+```
+
 - `backend/app/services/editor.py`
 - `backend/tests/integration/test_editor.py`, `backend/tests/integration/test_editor_history.py`
 

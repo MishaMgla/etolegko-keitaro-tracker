@@ -23,6 +23,13 @@ SQLite допускает одного писателя на всю базу. Ч
 
 ## Владеет
 
+```owned
+backend/app/db.py
+backend/app/db_types.py
+backend/tests/integration/test_db.py
+backend/tests/integration/test_migrations.py
+```
+
 - `backend/app/db.py`, `backend/app/db_types.py`
 - `backend/tests/integration/test_db.py`, `backend/tests/integration/test_migrations.py`
 

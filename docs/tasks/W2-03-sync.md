@@ -25,6 +25,12 @@
 
 ## Владеет
 
+```owned
+backend/app/services/sync.py
+backend/tests/integration/test_sync.py
+backend/tests/integration/test_sync_list.py
+```
+
 - `backend/app/services/sync.py`
 - `backend/tests/integration/test_sync.py`, `backend/tests/integration/test_sync_list.py`
 

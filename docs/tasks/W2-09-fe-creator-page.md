@@ -25,6 +25,11 @@
 
 ## Владеет
 
+```owned
+frontend/src/features/creator/CreateCampaignPage.tsx
+frontend/src/features/creator/CreateCampaignPage.test.tsx
+```
+
 - `frontend/src/features/creator/CreateCampaignPage.tsx`, `frontend/src/features/creator/CreateCampaignPage.test.tsx`
 
 ## План

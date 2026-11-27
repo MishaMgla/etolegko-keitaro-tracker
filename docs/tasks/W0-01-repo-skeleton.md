@@ -23,6 +23,32 @@
 
 ## Владеет
 
+```owned
+backend/pyproject.toml
+backend/uv.lock
+backend/app/__init__.py
+backend/app/main.py
+backend/tests/__init__.py
+backend/tests/test_smoke.py
+fake_keitaro/pyproject.toml
+fake_keitaro/uv.lock
+fake_keitaro/fake_keitaro/__init__.py
+fake_keitaro/fake_keitaro/app.py
+fake_keitaro/tests/test_smoke.py
+frontend/**
+e2e/package.json
+e2e/package-lock.json
+e2e/playwright.config.ts
+e2e/tsconfig.json
+e2e/tests/smoke.spec.ts
+Makefile
+.github/workflows/ci.yml
+.env.example
+.gitignore
+.editorconfig
+README.md
+```
+
 - `backend/pyproject.toml`, `backend/uv.lock`, `backend/app/__init__.py`, `backend/app/main.py` (минимальный), `backend/tests/__init__.py`, `backend/tests/test_smoke.py`
 - `fake_keitaro/pyproject.toml`, `fake_keitaro/uv.lock`, `fake_keitaro/fake_keitaro/__init__.py`, `fake_keitaro/fake_keitaro/app.py` (минимальный), `fake_keitaro/tests/test_smoke.py`
 - `frontend/**` (каркас Vite: `package.json`, `package-lock.json`, `vite.config.ts`, `vitest.config.ts`, `tsconfig*.json`, `eslint.config.js`, `.prettierrc`, `index.html`, `src/main.tsx`, `src/index.css`, `src/smoke.test.ts`)

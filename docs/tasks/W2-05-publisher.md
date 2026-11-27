@@ -24,6 +24,11 @@ Push отправляет черновик потока в Keitaro. Здесь �
 
 ## Владеет
 
+```owned
+backend/app/services/publisher.py
+backend/tests/integration/test_publisher.py
+```
+
 - `backend/app/services/publisher.py`
 - `backend/tests/integration/test_publisher.py`
 

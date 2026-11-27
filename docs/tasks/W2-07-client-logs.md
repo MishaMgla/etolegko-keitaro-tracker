@@ -24,6 +24,12 @@
 
 ## Владеет
 
+```owned
+backend/app/services/client_logs.py
+backend/app/api/client_logs.py
+backend/tests/api/test_client_logs.py
+```
+
 - `backend/app/services/client_logs.py`, `backend/app/api/client_logs.py`
 - `backend/tests/api/test_client_logs.py`
 

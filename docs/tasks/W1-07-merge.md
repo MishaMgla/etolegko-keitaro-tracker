@@ -24,6 +24,11 @@
 
 ## Владеет
 
+```owned
+backend/app/services/merge.py
+backend/tests/unit/test_merge.py
+```
+
 - `backend/app/services/merge.py`
 - `backend/tests/unit/test_merge.py`
 

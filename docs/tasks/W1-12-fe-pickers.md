@@ -23,6 +23,13 @@
 
 ## Владеет
 
+```owned
+frontend/src/features/creator/GeoMultiSelect.tsx
+frontend/src/features/creator/GeoMultiSelect.test.tsx
+frontend/src/features/creator/OfferCombobox.tsx
+frontend/src/features/creator/OfferCombobox.test.tsx
+```
+
 - `frontend/src/features/creator/GeoMultiSelect.tsx`, `frontend/src/features/creator/GeoMultiSelect.test.tsx`
 - `frontend/src/features/creator/OfferCombobox.tsx`, `frontend/src/features/creator/OfferCombobox.test.tsx`
 

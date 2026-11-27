@@ -24,6 +24,13 @@
 
 ## Владеет
 
+```owned
+frontend/src/lib/logger.ts
+frontend/src/lib/logger.test.ts
+frontend/src/components/ErrorBoundary.tsx
+frontend/src/components/ErrorBoundary.test.tsx
+```
+
 - `frontend/src/lib/logger.ts`, `frontend/src/lib/logger.test.ts`
 - `frontend/src/components/ErrorBoundary.tsx`, `frontend/src/components/ErrorBoundary.test.tsx`
 

@@ -24,6 +24,12 @@
 
 ## Владеет
 
+```owned
+backend/app/observability.py
+backend/tests/api/test_http_layer.py
+backend/tests/api/__init__.py
+```
+
 - `backend/app/observability.py`
 - `backend/tests/api/test_http_layer.py`
 

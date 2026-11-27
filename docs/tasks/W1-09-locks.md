@@ -23,6 +23,11 @@ Fetch, Push и Create одной кампании не должны выполн
 
 ## Владеет
 
+```owned
+backend/app/locks.py
+backend/tests/unit/test_locks.py
+```
+
 - `backend/app/locks.py`
 - `backend/tests/unit/test_locks.py`
 

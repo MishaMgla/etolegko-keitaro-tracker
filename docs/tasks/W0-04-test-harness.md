@@ -24,6 +24,16 @@
 
 ## Владеет
 
+```owned
+backend/tests/conftest.py
+backend/tests/factories.py
+backend/tests/keitaro_mock.py
+backend/tests/helpers.py
+backend/tests/fixtures/keitaro/**
+backend/tests/test_harness.py
+backend/tests/**/__init__.py
+```
+
 - `backend/tests/conftest.py`, `backend/tests/factories.py`, `backend/tests/keitaro_mock.py`, `backend/tests/helpers.py`
 - `backend/tests/fixtures/keitaro/**` (копия `docs/keitaro-api/fixtures/*.json`)
 - `backend/tests/test_harness.py`

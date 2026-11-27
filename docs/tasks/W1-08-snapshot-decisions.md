@@ -24,6 +24,13 @@
 
 ## Владеет
 
+```owned
+backend/app/services/snapshot.py
+backend/app/services/push_decision.py
+backend/tests/unit/test_snapshot.py
+backend/tests/unit/test_push_decision.py
+```
+
 - `backend/app/services/snapshot.py`, `backend/app/services/push_decision.py`
 - `backend/tests/unit/test_snapshot.py`, `backend/tests/unit/test_push_decision.py`
 

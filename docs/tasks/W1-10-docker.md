@@ -24,6 +24,16 @@
 
 ## Владеет
 
+```owned
+backend/Dockerfile
+frontend/Dockerfile
+frontend/nginx.conf
+docker-compose.yml
+docker-compose.e2e.yml
+scripts/check_compose.sh
+backend/tests/test_deploy_config.py
+```
+
 - `backend/Dockerfile`, `frontend/Dockerfile`, `frontend/nginx.conf`
 - `docker-compose.yml`, `docker-compose.e2e.yml` (минимальный: публикует fake на `127.0.0.1:8090`, `FAKE_CONTROL_ENABLED=true`, `E2E_MODE=true`)
 - `scripts/check_compose.sh`

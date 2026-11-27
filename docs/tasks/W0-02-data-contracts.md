@@ -24,6 +24,27 @@
 
 ## Владеет
 
+```owned
+backend/app/config.py
+backend/app/clock.py
+backend/app/db.py
+backend/app/db_types.py
+backend/app/models.py
+backend/app/errors.py
+backend/app/queries.py
+backend/app/countries.py
+backend/alembic.ini
+backend/alembic/**
+backend/tests/unit/test_config.py
+backend/tests/unit/test_clock.py
+backend/tests/integration/test_schema.py
+backend/tests/integration/test_queries.py
+backend/tests/unit/test_errors.py
+backend/tests/__init__.py
+backend/tests/unit/__init__.py
+backend/tests/integration/__init__.py
+```
+
 - `backend/app/config.py`, `backend/app/clock.py`, `backend/app/db.py`, `backend/app/db_types.py`, `backend/app/models.py`
 - `backend/app/errors.py`, `backend/app/queries.py`, `backend/app/countries.py`
 - `backend/alembic.ini`, `backend/alembic/**`

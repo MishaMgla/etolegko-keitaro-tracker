@@ -24,6 +24,13 @@
 
 ## Владеет
 
+```owned
+backend/app/keitaro/client.py
+backend/tests/contract/test_client_fixtures.py
+backend/tests/contract/__init__.py
+backend/tests/unit/test_keitaro_errors.py
+```
+
 - `backend/app/keitaro/client.py` (тела методов; сигнатуры не менять)
 - `backend/tests/contract/test_client_fixtures.py`, `backend/tests/unit/test_keitaro_errors.py`
 

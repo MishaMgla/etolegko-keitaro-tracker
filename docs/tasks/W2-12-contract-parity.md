@@ -24,6 +24,10 @@
 
 ## Владеет
 
+```owned
+backend/tests/contract/test_fake_parity.py
+```
+
 - `backend/tests/contract/test_fake_parity.py`
 
 ## План

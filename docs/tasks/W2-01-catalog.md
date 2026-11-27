@@ -25,6 +25,13 @@
 
 ## Владеет
 
+```owned
+backend/app/services/catalog.py
+backend/app/api/catalog.py
+backend/tests/integration/test_catalog.py
+backend/tests/api/test_catalog_api.py
+```
+
 - `backend/app/services/catalog.py`, `backend/app/api/catalog.py`
 - `backend/tests/integration/test_catalog.py`, `backend/tests/api/test_catalog_api.py`
 

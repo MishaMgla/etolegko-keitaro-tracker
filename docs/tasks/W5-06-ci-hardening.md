@@ -1,0 +1,67 @@
+# W5-06 Ужесточение CI
+
+| | |
+|---|---|
+| Статус | todo |
+| Волна | 5 |
+| Сложность | S |
+| Требования PRD | NFR-3, NFR-8, SUB-6 |
+| Задачи техплана | T1.12 (финал) |
+
+## Контекст
+
+Когда весь код и тесты на месте, CI должен закреплять качество: пороги покрытия, perf отдельным шагом, проверку типов фронта, все тесты без ключа и внешней сети.
+
+**Прочитай перед началом:**
+- `AGENTS.md`
+- `docs/implementation/stage-1-foundation.md` — T1.12
+- `.github/workflows/ci.yml`, `Makefile`
+
+## Цель
+
+CI содержит все джобы и пороги; локальные цели `make coverage` и `make perf` повторяют их.
+
+## Владеет
+
+```owned
+.github/workflows/ci.yml
+Makefile
+```
+
+- `.github/workflows/ci.yml`
+- `Makefile` (цели `coverage`, `perf`)
+
+## План
+
+- [ ] 1. Джоба `backend`: `pytest --cov=app` с `--disable-socket`; пороги — `coverage report --include='app/services/*' --fail-under=80` и отдельно `app/services/shares.py`, `merge.py`, `snapshot.py`, `push_decision.py` = 100%; отчёт покрытия в артефакт.
+- [ ] 2. Шаг `perf` (`pytest -m perf`).
+- [ ] 3. Проверить, что джобы `types`, `fake`, `frontend`, `e2e`, `docker` есть и зависят друг от друга разумно (e2e после сборки образов).
+- [ ] 4. Цели `make coverage`, `make perf`.
+- [ ] 5. `verify`.
+
+## Тесты
+
+Проверка — сам прогон: `make coverage` и `make perf` локально проходят.
+
+## verify
+
+```bash verify
+make coverage
+make perf
+for j in backend fake frontend types e2e docker; do grep -qE "^  $j:" .github/workflows/ci.yml; done
+```
+
+## Критерии приёмки
+
+- [ ] `verify` проходит целиком.
+- [ ] Изменены только файлы из «Владеет».
+- [ ] Пороги покрытия соответствуют NFR-3 и SH-7.
+- [ ] В CI нет секретов; e2e работает на fake.
+
+## Блокеры
+
+_(пусто)_
+
+## Журнал
+
+_(пусто)_

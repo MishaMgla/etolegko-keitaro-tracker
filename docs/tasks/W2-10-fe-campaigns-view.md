@@ -25,8 +25,18 @@
 
 ## Владеет
 
+```owned
+frontend/src/features/campaigns/**
+frontend/src/features/editor/CampaignPage.tsx
+frontend/src/features/editor/StreamCard.tsx
+frontend/src/features/editor/OfferRow.tsx
+frontend/src/features/editor/CampaignPage.test.tsx
+frontend/src/features/editor/StreamCard.test.tsx
+frontend/src/features/editor/OfferRow.test.tsx
+```
+
 - `frontend/src/features/campaigns/**`
-- `frontend/src/features/editor/CampaignPage.tsx`, `StreamCard.tsx`, `OfferRow.tsx` и их `*.test.tsx`
+- `frontend/src/features/editor/{CampaignPage,StreamCard,OfferRow}.tsx`, `frontend/src/features/editor/{CampaignPage,StreamCard,OfferRow}.test.tsx`
 
 ## Контракт
 

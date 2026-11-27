@@ -24,6 +24,10 @@
 
 ## Владеет
 
+```owned
+frontend/src/features/system/**
+```
+
 - `frontend/src/features/system/**`
 
 ## План

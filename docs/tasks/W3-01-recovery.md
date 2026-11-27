@@ -1,0 +1,87 @@
+# W3-01 Восстановление публикации
+
+| | |
+|---|---|
+| Статус | todo |
+| Волна | 3 |
+| Сложность | L (ревью gpt-6.2-sol обязательно) |
+| Требования PRD | ED-10, ED-17 (одно событие push) |
+| Задачи техплана | T4.2 (восстановление) |
+
+## Контекст
+
+Если PUT завершился неоднозначно (таймаут, обрыв, 5xx после отправки) или процесс упал посреди публикации, неизвестно, применилось ли изменение. Восстановление выясняет это по текущему состоянию Keitaro и правилу settle: повтор **того же** снимка не раньше `PUSH_SETTLE_SECONDS`, правки до этого заблокированы. Решения — чистая функция `decide_recovery` (W1-08), подтверждение — `publisher.confirm` (W2-05).
+
+**Прочитай перед началом:**
+- `AGENTS.md`
+- `docs/plan/features.md` — «Push», шаг 9 «Восстановление» и таблица исходов
+- `docs/implementation/05-editor-engine.md` — `recover` и `recheck`
+- `backend/app/services/{recovery,publisher,push_decision}.py`, `backend/app/locks.py`, тестовый стенд (фикстуры fake in-process)
+
+## Цель
+
+`recover(push_id)`, `recheck(stream_id)` и `resolve_from_list(...)` реализованы; все ветки восстановления, включая позднее применение и падение после PUT, проверены на fake in-process.
+
+## Владеет
+
+```owned
+backend/app/services/recovery.py
+backend/tests/integration/test_recovery.py
+backend/tests/integration/test_recovery_crash.py
+```
+
+- `backend/app/services/recovery.py`
+- `backend/tests/integration/test_recovery.py`, `backend/tests/integration/test_recovery_crash.py`
+
+## Контракт
+
+Сигнатуры из W0-03: `async recover(push_id) -> PushResult` (вызывается под уже взятой блокировкой кампании), `async recheck(stream_id) -> PushResult` (сам берёт блокировку), `async resolve_from_list(session, stream, raw: RawStream, push) -> ResolveOutcome` — применяет решение по уже полученным данным внутри транзакции Fetch и возвращает, нужен ли повтор PUT после транзакции (использует W4-01). Использует `publisher.confirm`, `publisher.finish`.
+
+## План
+
+- [ ] 1. `recover`: `ambiguous_at` для брошенной; `get_stream` (404 → поток удалён, `failed` `stream_deleted`; ошибка → `outcome_unknown=True`, 409 `push_outcome_unknown`); `check_raw` → проблемы → `conflict` + флаг потока + 409 `stream_readonly`; `decide_recovery` → `confirm` / `settling` (409 `push_settling` с `retry_after_seconds`) / `resend` (повтор PUT того же снимка, `put_count += 1`; неоднозначная ошибка повтора → новый `ambiguous_at`) / `conflict`.
+- [ ] 2. `recheck`: блокировка кампании → `find_pending` (нет → 409 `nothing_to_recheck`) → `recover`.
+- [ ] 3. `resolve_from_list`: то же решение без GET, без PUT внутри транзакции.
+- [ ] 4. Тесты, `verify`.
+
+## Тесты
+
+`tests/integration/test_recovery.py` (fake in-process с режимами сбоев, `clock`):
+- `timeout_before` → Push → recheck до settle → 409 `push_settling` с `retry_after_seconds`; `clock.advance(31)` → recheck → повтор того же снимка, `put_count=2`, `confirmed`, в fake — снимок;
+- `delayed_apply` (`apply_after_seconds` меньше settle) → после settle recheck → K == снимок → `confirmed`, `put_count=1`;
+- `timeout_after_apply` → recover сразу видит K == снимок → `confirmed`;
+- `status_500_after_apply` → `confirmed`;
+- `close_connection` (без применения) → settle → повтор → `confirmed`;
+- GET в recover недоступен (сбой fake на GET) → `outcome_unknown=True`, 409; любое действие редактора → 409 `push_in_progress`; после снятия сбоя recheck → `confirmed`;
+- recover видит 404 → поток `deleted_in_keitaro`, `failed` `stream_deleted`, событий `push` 0;
+- recover видит дубли / `state="weird"` / `schema="redirect"` → `conflict`, `readonly_reason`, событий `push` 0;
+- K ≠ база и ≠ снимок → `conflict`, 409 `push_conflict`;
+- после любого успешного восстановления — ровно одно событие `push` и одна запись `confirmed`;
+- `resolve_from_list`: K == снимок → `confirmed` в той же транзакции; K == база и settle истёк → результат «нужен повтор»; до settle → «проверяется».
+
+`tests/integration/test_recovery_crash.py`:
+- **падение после применённого PUT до T2**: Push через fake; `monkeypatch` подменяет `publisher.confirm` функцией, бросающей исключение один раз (эмуляция падения процесса после успешного PUT, подтверждение не записано); создаётся **новый** экземпляр приложения на той же БД с тем же fake → `stream_view.push.outcome_unknown == True` → `clock.advance(31)` → recheck → `confirmed`; за весь сценарий `put_count == 1`, одна `confirmed`, одно событие `push`.
+
+## verify
+
+```bash verify
+(cd backend && uv run pytest tests/integration/test_recovery.py tests/integration/test_recovery_crash.py -q)
+(cd backend && uv run ruff check app tests && uv run mypy app)
+```
+
+## Критерии приёмки
+
+- [ ] Все тесты из «Тесты» существуют и проходят.
+- [ ] `verify` проходит целиком.
+- [ ] Изменены только файлы из «Владеет».
+- [ ] Повтор отправляет **ровно** сохранённый снимок, никогда не текущий черновик.
+- [ ] До истечения settle повтор невозможен; правки заблокированы, пока `pending`.
+- [ ] Ревью диффа `gpt-6.2-sol` проведено оркестратором (обязательный дебат по ветке «поздний PUT»).
+
+## Блокеры
+
+_(пусто)_
+
+## Журнал
+
+_(пусто)_

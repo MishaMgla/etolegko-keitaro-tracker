@@ -24,14 +24,15 @@
 
 ## Владеет
 
-- `frontend/src/main.tsx`, `src/App.tsx`, `src/routes.tsx`, `src/index.css`
-- `frontend/src/components/Layout.tsx`, `src/components/CopyButton.tsx`, `src/components/ui/**` (через `npx shadcn add`)
-- `frontend/src/api/{client,errors,query-client,types}.ts`, `src/api/hooks/**`
-- `frontend/src/lib/{request-id,countries,format}.ts`
-- **Заглушки с итоговыми сигнатурами** (реализуют W1-11 и W3-06): `frontend/src/lib/logger.ts` (`initLogger()`, `report(entry)`), `frontend/src/lib/sentry.ts` (`initSentry()`), `frontend/src/components/ErrorBoundary.tsx` (`<ErrorBoundary>` — пока просто рендерит детей). `main.tsx` уже вызывает `initLogger()` и `initSentry()`, `Layout` оборачивает `<Outlet />` в `<ErrorBoundary>`, `api/client.ts` вызывает `report()` на `ApiError` со статусом ≥ 500 или 0.
-- `frontend/src/features/{creator,campaigns,editor,system}/*Page.tsx` (заглушки «Скоро здесь будет …»)
-- `frontend/src/test/{setup,render,msw,factories}.ts(x)`
-- `frontend/vite.config.ts` (proxy `/api`, `/health` → `http://localhost:8000`)
+```owned
+frontend/src/**
+frontend/vite.config.ts
+frontend/components.json
+```
+
+- `frontend/src/**` (кроме `frontend/src/api/schema.d.ts` — его генерирует W0-03): точки сборки `main.tsx`, `App.tsx`, `routes.tsx`, `index.css`; `components/Layout.tsx`, `components/CopyButton.tsx`, `components/ui/**` (через `npx shadcn add`); `api/{client,errors,query-client,types}.ts`, `api/hooks/**`; `lib/{request-id,countries,format}.ts`; заглушки страниц `features/*/*Page.tsx` («Скоро здесь будет …»); тестовый стенд `test/**`; тесты этих модулей
+- **Заглушки с итоговыми сигнатурами** (реализуют W1-11 и W3-06): `lib/logger.ts` (`initLogger()`, `report(entry)`), `lib/sentry.ts` (`initSentry()`), `components/ErrorBoundary.tsx` (пока просто рендерит детей). `main.tsx` уже вызывает `initLogger()` и `initSentry()`, `Layout` оборачивает `<Outlet />` в `<ErrorBoundary>`, `api/client.ts` вызывает `report()` на `ApiError` со статусом ≥ 500 или 0
+- `frontend/vite.config.ts` (proxy `/api`, `/health` → `http://localhost:8000`), `frontend/components.json`
 
 ## Контракт
 

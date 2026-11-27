@@ -23,6 +23,13 @@
 
 ## Владеет
 
+```owned
+fake_keitaro/fake_keitaro/**
+fake_keitaro/seed/**
+fake_keitaro/tests/**
+fake_keitaro/Dockerfile
+```
+
 - `fake_keitaro/fake_keitaro/**`, `fake_keitaro/seed/**`, `fake_keitaro/tests/**`, `fake_keitaro/Dockerfile` (манифест и lock-файл — W0-01, новых зависимостей не добавлять)
 
 ## Контракт

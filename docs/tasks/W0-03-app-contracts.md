@@ -26,6 +26,23 @@
 
 ## Владеет
 
+```owned
+backend/app/api/**
+backend/app/main.py
+backend/app/keitaro/**
+backend/app/services/**
+backend/app/locks.py
+backend/app/logging.py
+backend/app/observability.py
+backend/app/metrics.py
+backend/app/sentry.py
+scripts/gen_types.sh
+frontend/src/api/schema.d.ts
+Makefile
+.github/workflows/ci.yml
+backend/tests/test_app_contracts.py
+```
+
 - `backend/app/api/**` (схемы `schemas.py`, `deps.py`, роутеры `catalog.py`, `campaigns.py`, `creator.py`, `streams.py`, `system.py`, `health.py`, `client_logs.py`, `testing.py`)
 - `backend/app/main.py`
 - `backend/app/keitaro/**`

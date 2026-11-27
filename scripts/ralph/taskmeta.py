@@ -53,8 +53,17 @@ def section(text: str, title: str) -> str:
     return m.group(1) if m else ""
 
 
+OWNED_RE = re.compile(r"^```owned\n(.*?)^```$", re.M | re.S)
+
+
 def owned_globs(path: str) -> list[str]:
     body = section(read_task(path), "Владеет")
+    block = OWNED_RE.findall(body)
+    if block:  # машиночитаемый блок — единственный источник истины
+        globs = [ln.strip() for ln in block[0].splitlines() if ln.strip()]
+        if not globs:
+            die("Блок ```owned пуст", 5)
+        return globs
     globs: list[str] = []
     for line in body.splitlines():
         if not line.lstrip().startswith("- "):

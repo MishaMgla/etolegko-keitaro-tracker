@@ -1,0 +1,72 @@
+# W4-01 Fetch разрешает брошенную публикацию
+
+| | |
+|---|---|
+| Статус | todo |
+| Волна | 4 |
+| Сложность | M (ревью gpt-6.2-sol) |
+| Требования PRD | ED-4, ED-10, ED-17 |
+| Задачи техплана | T2.4 / T4.2 (связка) |
+
+## Контекст
+
+Синхронизация (W2-03) пока пропускает поток с незавершённой публикацией. Теперь, когда готово восстановление (W3-01), Fetch должен разрешать **брошенную** публикацию по уже полученному списку потоков — без лишнего GET — и затем сливать поток как обычно. До истечения settle поток по-прежнему не сливается.
+
+**Прочитай перед началом:**
+- `AGENTS.md`
+- `docs/plan/features.md` — «Незавершённая публикация», «Push» шаг 9
+- `docs/implementation/05-editor-engine.md` — `services/sync.py` (блок с `pending`)
+- `backend/app/services/{sync,recovery,publisher}.py`, тестовый стенд
+
+## Цель
+
+Fetch закрывает брошенную `pending` по правилам восстановления, повтор PUT (если нужен) выполняется после транзакции слияния; публикация, которая выполняется сейчас, Fetch не трогает (блокировка).
+
+## Владеет
+
+```owned
+backend/app/services/sync.py
+backend/tests/integration/test_sync_recovery.py
+```
+
+- правки `backend/app/services/sync.py` (только ветка обработки `pending` и вызов повтора после транзакции)
+- `backend/tests/integration/test_sync_recovery.py`
+
+## План
+
+- [ ] 1. В `apply_remote_streams`: для потока с `pending` — если settle не истёк → пропуск + notice; иначе `recovery.resolve_from_list(...)`; поток исчез или стал не `landings` → `finish(failed, stream_deleted|stream_invalid)`.
+- [ ] 2. В `fetch`: после закрытия транзакции — если `resolve_from_list` вернул «нужен повтор», выполнить повтор того же снимка через `recovery` (под той же блокировкой) и при успехе — повторное слияние этого потока.
+- [ ] 3. Тесты, `verify`.
+
+## Тесты
+
+`tests/integration/test_sync_recovery.py` (fake in-process, `clock`):
+- брошенная `pending`, K == снимок → Fetch → `confirmed`, одно событие `push`, затем поток слит и белый;
+- брошенная, K == база, settle истёк → Fetch → ровно один повтор PUT того же снимка → `confirmed`;
+- брошенная, settle не истёк → поток не слит, notice `push_checking`, остальные потоки слиты;
+- брошенная, K ≠ база и ≠ снимок → `conflict`, затем поток слит по обычным правилам;
+- поток исчез из ответа при брошенной `pending` → `failed` `stream_deleted`, поток `deleted_in_keitaro`, событий `push` 0;
+- Fetch во время выполняющегося Push (ответ PUT задержан барьером) → 409 `sync_in_progress`, `pending` не тронута;
+- после разрешения повторный Fetch — ни одного нового события.
+
+## verify
+
+```bash verify
+(cd backend && uv run pytest tests/integration/test_sync_recovery.py tests/integration/test_sync.py -q)
+(cd backend && uv run ruff check app tests && uv run mypy app)
+```
+
+## Критерии приёмки
+
+- [ ] Все тесты из «Тесты» существуют и проходят, включая прежние тесты синхронизации.
+- [ ] `verify` проходит целиком.
+- [ ] Изменены только файлы из «Владеет».
+- [ ] Ни одного HTTP-вызова внутри `write_tx`.
+
+## Блокеры
+
+_(пусто)_
+
+## Журнал
+
+_(пусто)_
