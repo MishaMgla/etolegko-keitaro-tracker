@@ -74,7 +74,7 @@ backend/tests/**/__init__.py
 - [x] 3. `factories.py`, `keitaro_mock.py`, `helpers.py`.
 - [x] 4. Дымовые тесты, `verify`.
 
-- [ ] 5. **Доработка по ревью оркестратора (Codex sol):**
+- [x] 5. **Доработка по ревью оркестратора (Codex sol):**
   - фикстура `db`: миграция использует **именно** настройки фикстуры (`override_settings(settings)` на время `upgrade` или передача URL в конфиг Alembic) — тест: вложенная фикстура с другим `data_dir` мигрирует свою БД, а не путь по умолчанию;
   - `FaultInjectingTransport.release_delayed()` сериализован (`asyncio.Lock`): отложенные запросы применяются строго в порядке поступления — тест: два отложенных PUT, параллельный `release_delayed()` ×2 → порядок применения сохранён;
   - режимы `connect_error` и `timeout_before` не читают тело запроса (буферизация только для `delayed_apply`); правило `times` тратится только при реальном срабатывании;
@@ -119,3 +119,4 @@ _(пусто)_
 - итерация 1: скопировал фикстуры Keitaro в `backend/tests/fixtures/keitaro/` (побайтно); дальше — `conftest.py`.
 - итерация 1: `conftest.py`, `factories.py`, `keitaro_mock.py`, `helpers.py`; сверх контракта: фикстура `unstarted_app` (точка подключения fake до lifespan), прогрев каталога в ней отключён (маркер `catalog_warmup` оставляет), проглоченный незамоканный запрос роняет тест при teardown, `control_enabled=True` передаётся fake только если `create_app` его принимает (до W1-05 не принимает); дальше — дымовые тесты.
 - итерация 1: `test_harness.py` (19 тестов), `verify`, `ruff`, `mypy app tests` и весь `pytest` бэкенда (362) проходят; дальше — ревью.
+- итерация 1: доработка по ревью (п. 5): `db` мигрирует по настройкам фикстуры, `release_delayed` под lock, сбои без лишнего чтения тела и с тратой `times` только при срабатывании, `run_concurrently(timeout=)` (бывший `timeout_seconds`) не зависает и называет задачи, autouse `isolate_global_state`, `test_use_fake_keitaro` через клиент lifespan; `verify` и весь `pytest` бэкенда (374) проходят; дальше — ревью.

@@ -1,12 +1,15 @@
 """Дымовые тесты общего стенда: фикстуры, фабрики, мок Keitaro и хелперы."""
 
 import asyncio
+import logging
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+import structlog
 from fastapi import FastAPI
 from pytest_socket import SocketConnectBlockedError
 from respx.models import AllMockedAssertionError
@@ -16,7 +19,9 @@ from app import clock as app_clock
 from app import logging as app_logging
 from app.config import Settings, get_settings
 from app.db import read_session, write_tx
+from app.keitaro import provider as keitaro_provider
 from app.keitaro.schemas import KCampaign, KStream
+from app.locks import campaign_locks
 from app.models import Base, Campaign, Offer, Stream, StreamOffer, StreamPush
 from tests import factories
 from tests.helpers import (
@@ -67,6 +72,52 @@ async def test_db_fixture_migrated(db: Path) -> None:
     assert await asyncio.to_thread(db.is_file)
     assert set(Base.metadata.tables) <= tables
     assert revision == "0001_initial"
+
+
+class TestDbWithOwnSettings:
+    """Переопределённая `settings`: `get_settings()` при этом возвращает настройки базовой фикстуры."""
+
+    @pytest.fixture
+    def settings(self, settings: Settings, tmp_path: Path) -> Settings:
+        return settings.model_copy(update={"data_dir": tmp_path / "own"})
+
+    async def test_db_migrates_its_own_settings(self, db: Path, settings: Settings, tmp_path: Path) -> None:
+        async with read_session() as s:
+            revision = await s.scalar(text("SELECT version_num FROM alembic_version"))
+
+        assert db == settings.db_path == tmp_path / "own" / "fake" / "app.db"
+        assert revision == "0001_initial"
+        assert get_settings().data_dir == tmp_path  # подмена на время миграции снята
+        assert not await asyncio.to_thread(get_settings().db_path.exists)
+
+
+@pytest.mark.parametrize("attempt", [1, 2])
+def test_global_state_does_not_leak(attempt: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Каждый запуск сначала проверяет чистоту, потом пачкает: второй видит то, что оставил первый.
+    root = logging.getLogger()
+    probe = logging.getLogger("harness.leak_probe")
+    assert campaign_locks._locks == {}
+    assert campaign_locks.in_flight_pushes == set()
+    assert not structlog.is_configured()
+    assert structlog.contextvars.get_contextvars() == {}
+    assert (probe.level, probe.handlers, probe.propagate, probe.disabled) == (0, [], True, False)
+    assert not probe.isEnabledFor(logging.DEBUG)
+    assert "leak-probe" not in [handler.name for handler in root.handlers]
+    key = f"leak-probe-key-{attempt}"
+    monkeypatch.setenv("KEITARO_API_KEY", key)
+    assert get_settings().keitaro_api_key.get_secret_value() == key
+
+    campaign_locks._locks[attempt] = asyncio.Lock()
+    campaign_locks.in_flight_pushes.add(attempt)
+    structlog.configure(processors=[structlog.processors.JSONRenderer()])
+    structlog.contextvars.bind_contextvars(request_id="leak")
+    handler = logging.NullHandler()
+    handler.name = "leak-probe"
+    root.addHandler(handler)
+    probe.addHandler(handler)
+    probe.setLevel(logging.DEBUG)
+    probe.propagate = False
+    probe.disabled = True
 
 
 def test_clock_controls_now(clock: ManualClock) -> None:
@@ -205,11 +256,20 @@ class TestAppWithFake:
         use_fake_keitaro(unstarted_app, fake_transport)
         return unstarted_app
 
-    async def test_transport_is_set_before_lifespan(
-        self, app: FastAPI, fake_transport: FaultInjectingTransport
+    async def test_use_fake_keitaro(
+        self, app: FastAPI, fake_transport: FaultInjectingTransport, keitaro_mock: KeitaroMock
     ) -> None:
-        assert app.state.keitaro_transport is fake_transport
-        assert app.state.keitaro is not None
+        client = keitaro_provider.get_client()
+        assert client is app.state.keitaro
+        assert fake_transport.forwarded_count("GET", "*") == 0
+
+        # Методы клиента появятся позже, а ping у fake вне `/admin_api/v1`: запрос идёт через
+        # httpx-клиент, созданный lifespan, по полному адресу.
+        response = await client._http.get("http://keitaro.test/__fake__/ping")
+
+        assert response.json() == {"status": "ok"}
+        assert fake_transport.forwarded_count("GET", "/__fake__/ping") == 1
+        assert keitaro_mock.calls == []
 
 
 async def test_fake_transport_reachable(fake_transport: FaultInjectingTransport) -> None:
@@ -298,6 +358,80 @@ async def test_fault_transport_modes() -> None:
         transport.add("GET", "*", "unknown")  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         transport.add("GET", "*", "timeout_before", times=0)
+
+
+@pytest.fixture
+async def echo_http() -> AsyncIterator[tuple[httpx.AsyncClient, FaultInjectingTransport, EchoApp]]:
+    echo = EchoApp()
+    transport = FaultInjectingTransport(httpx.ASGITransport(app=echo))
+    async with httpx.AsyncClient(transport=transport, base_url="http://keitaro.test/admin_api/v1") as http:
+        yield http, transport, echo
+
+
+@pytest.mark.parametrize(
+    ("mode", "error"),
+    [("connect_error", httpx.ConnectError), ("timeout_before", httpx.ReadTimeout)],
+)
+async def test_fault_before_send_does_not_read_body(
+    echo_http: tuple[httpx.AsyncClient, FaultInjectingTransport, EchoApp],
+    mode: FaultMode,
+    error: type[httpx.HTTPError],
+) -> None:
+    http, transport, _ = echo_http
+    reads: list[str] = []
+
+    async def body() -> AsyncIterator[bytes]:
+        reads.append("read")
+        yield b"payload"
+
+    transport.add("PUT", "/streams/*", mode)
+    with pytest.raises(error):
+        await http.put("/streams/5000", content=body())
+
+    assert reads == []
+
+
+@pytest.mark.parametrize("mode", ["delayed_apply", "timeout_after_apply", "close_after_apply"])
+async def test_fault_is_not_spent_until_triggered(
+    echo_http: tuple[httpx.AsyncClient, FaultInjectingTransport, EchoApp], mode: FaultMode
+) -> None:
+    http, transport, _ = echo_http
+
+    async def broken_body() -> AsyncIterator[bytes]:
+        raise RuntimeError("тело не прочиталось")
+        yield b""
+
+    transport.add("PUT", "/streams/*", mode)
+    with pytest.raises(RuntimeError):
+        await http.put("/streams/5000", content=broken_body())
+    with pytest.raises(httpx.TransportError, match="Сбой теста"):
+        await http.put("/streams/5000", content=b"ok")
+    # Правило потрачено только вторым запросом.
+    assert (await http.put("/streams/5000", content=b"next")).status_code == 200
+
+
+async def test_release_delayed_keeps_order_when_called_concurrently() -> None:
+    applied: list[bytes] = []
+
+    class SlowFirst(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            if request.content == b"first":
+                for _ in range(20):
+                    await asyncio.sleep(0)
+            applied.append(request.content)
+            return httpx.Response(200, content=request.content)
+
+    transport = FaultInjectingTransport(SlowFirst())
+    transport.add("PUT", "/streams/*", "delayed_apply", times=2)
+    async with httpx.AsyncClient(transport=transport, base_url="http://keitaro.test/admin_api/v1") as http:
+        for body in (b"first", b"second"):
+            with pytest.raises(httpx.ReadTimeout):
+                await http.put("/streams/5000", content=body)
+
+        released = await run_concurrently(transport.release_delayed(), transport.release_delayed())
+
+    assert applied == [b"first", b"second"]
+    assert [[response.content for response in batch] for batch in released] == [[b"first", b"second"], []]
 
 
 # --- Фабрики ---
@@ -402,8 +536,61 @@ async def test_barrier_and_run_concurrently_do_not_hang() -> None:
 
     forever = asyncio.ensure_future(asyncio.Event().wait())
     with pytest.raises(TimeoutError):
-        await run_concurrently(forever, timeout_seconds=0.01)
+        await run_concurrently(forever, timeout=0.01)
     assert forever.cancelled()
+
+
+@pytest.mark.parametrize("swallows_every_cancel", [False, True])
+async def test_run_concurrently_returns_when_cleanup_hangs(swallows_every_cancel: bool) -> None:
+    release = asyncio.Event()
+
+    async def stuck_in_finally() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            while not release.is_set():
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    if not swallows_every_cancel:
+                        raise
+
+    loop = asyncio.get_running_loop()
+    task = asyncio.create_task(stuck_in_finally(), name="stuck-task")
+    started = loop.time()
+    try:
+        async with asyncio.timeout(3):  # страховка самого теста
+            with pytest.raises(TimeoutError, match="после отмены: stuck-task"):
+                await run_concurrently(task, timeout=0.05)
+        assert loop.time() - started <= 0.05 + 1
+        assert task.done() is not swallows_every_cancel
+    finally:
+        release.set()
+        await asyncio.wait([task])
+
+
+async def test_run_concurrently_names_stuck_task_after_other_task_fails() -> None:
+    release = asyncio.Event()
+
+    async def stuck_in_finally() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await release.wait()
+
+    async def failing() -> None:
+        await asyncio.sleep(0)
+        raise ValueError("boom")
+
+    with pytest.raises(TimeoutError, match="stuck_in_finally") as caught:
+        await run_concurrently(stuck_in_finally(), failing())
+    assert isinstance(caught.value.__cause__, ValueError)
+
+    # Без зависших задач ошибка задачи пробрасывается как есть, остальные отменяются.
+    other = asyncio.ensure_future(release.wait())
+    with pytest.raises(ValueError, match="boom"):
+        await run_concurrently(other, failing())
+    assert other.cancelled()
 
 
 def test_capture_logs(settings: Settings) -> None:

@@ -27,7 +27,13 @@ from app import db as database
 from app.config import Settings, override_settings
 from app.main import create_app
 from app.services import catalog as catalog_service
-from tests.helpers import FaultInjectingTransport, ManualClock, api_client, started_app
+from tests.helpers import (
+    FaultInjectingTransport,
+    ManualClock,
+    api_client,
+    isolated_global_state,
+    started_app,
+)
 from tests.keitaro_mock import KeitaroMock
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -41,6 +47,18 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "catalog_warmup: не отключать прогрев каталога при запуске приложения")
 
 
+@pytest.fixture(autouse=True)
+def isolate_global_state() -> Iterator[None]:
+    """Включена для всех тестов: сбрасывает глобальное состояние процесса (`isolated_global_state`).
+
+    По умолчанию каждый тест начинается с пустым `campaign_locks`, несчитанным кэшем `get_settings()` и
+    ненастроенным structlog; настройку логов, сделанную тестом, следующий тест не видит. structlog
+    настраивает `create_app()` (фикстуры `app`, `unstarted_app`) или явный `configure_logging`.
+    """
+    with isolated_global_state():
+        yield
+
+
 @pytest.fixture
 def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Settings]:
     """Настройки теста; на время теста их же возвращает `get_settings()`.
@@ -49,7 +67,8 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Settin
     `KEITARO_BASE_URL=http://keitaro.test/admin_api/v1`, `PUSH_SETTLE_SECONDS=30`,
     `LOG_FILE_ENABLED=false`; остальное — значения по умолчанию из `app.config` (переменные окружения
     настроек удаляются, чтобы тест от них не зависел). Разрешённый Origin — `http://localhost:8080`.
-    Другие значения: `settings.model_copy(update={...})` или переопределение этой фикстуры.
+    Другие значения: переопределение этой фикстуры через `settings.model_copy(update={...})` — их получают
+    `db` и `app`; `get_settings()` вне миграции и lifespan вернёт их только внутри `override_settings`.
     """
     for name, field in Settings.model_fields.items():
         monkeypatch.delenv(name.upper(), raising=False)
@@ -71,13 +90,16 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Settin
 async def db_fixture(settings: Settings) -> AsyncIterator[Path]:
     """Файловая SQLite с миграцией `0001_initial` и открытым `app.db`; значение — путь к файлу.
 
-    Файл — `settings.db_path` (внутри `tmp_path`), пустой. Работать через `app.db.read_session()` и
+    Файл — `settings.db_path` (по умолчанию внутри `tmp_path`), пустой; миграция идёт именно по настройкам
+    фикстуры `settings`, даже если она переопределена. Работать через `app.db.read_session()` и
     `app.db.write_tx()`. После теста — `dispose_db()`.
     """
     await database.init_db(settings)
     try:
-        # В отдельном потоке: env.py Alembic запускает собственный event loop.
-        await asyncio.to_thread(command.upgrade, Config(BACKEND_DIR / "alembic.ini"), MIGRATION)
+        # env.py Alembic берёт путь к базе из `get_settings()`.
+        with override_settings(settings):
+            # В отдельном потоке: env.py запускает собственный event loop.
+            await asyncio.to_thread(command.upgrade, Config(BACKEND_DIR / "alembic.ini"), MIGRATION)
         yield settings.db_path
     finally:
         await database.dispose_db()

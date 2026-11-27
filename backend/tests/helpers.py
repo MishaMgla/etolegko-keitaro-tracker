@@ -1,10 +1,11 @@
-"""Хелперы тестового стенда: часы, сбои транспорта Keitaro, гонки, логи, БД и запуск приложения.
+"""Хелперы тестового стенда: часы, сбои транспорта Keitaro, гонки, логи, БД, изоляция и запуск приложения.
 
 Фикстуры, которые всё это связывают, — в `tests/conftest.py`.
 """
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Iterator
+import logging
+from collections.abc import AsyncIterator, Awaitable, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -20,6 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from structlog.testing import capture_logs as _structlog_capture
 from structlog.typing import EventDict
 
+from app.config import clear_settings_cache
+from app.locks import campaign_locks
 from app.models import Base
 
 # Разрешённый Origin при настройках фикстуры `settings` (`APP_PORT=8080`).
@@ -28,6 +31,8 @@ APP_BASE_URL = "http://localhost:8080"
 # Префикс API Keitaro: шаблоны путей `FaultInjectingTransport` можно писать и без него.
 KEITARO_API_PREFIX = "/admin_api/v1"
 CONCURRENCY_TIMEOUT_SECONDS = 5.0
+# Сколько `run_concurrently` ждёт после каждой из двух отмен; вместе меньше секунды.
+CANCEL_WAIT_SECONDS = 0.4
 # Начальный момент управляемых часов.
 CLOCK_START = datetime(2030, 1, 1, 12, 0, tzinfo=UTC)
 
@@ -72,6 +77,15 @@ FaultMode = Literal[
 ]
 
 
+_FAULT_ERRORS: dict[FaultMode, tuple[type[httpx.TransportError], str]] = {
+    "connect_error": (httpx.ConnectError, "соединение не установлено"),
+    "timeout_before": (httpx.ReadTimeout, "таймаут до применения"),
+    "timeout_after_apply": (httpx.ReadTimeout, "таймаут после применения"),
+    "close_after_apply": (httpx.RemoteProtocolError, "соединение закрыто после применения"),
+    "delayed_apply": (httpx.ReadTimeout, "запрос применится позже"),
+}
+
+
 @dataclass
 class _Fault:
     method: str
@@ -107,6 +121,10 @@ class FaultInjectingTransport(httpx.AsyncBaseTransport):
     - `delayed_apply` — не передаётся сразу, `httpx.ReadTimeout`; запрос уходит дальше только при
       вызове `release_delayed()`.
 
+    Тело запроса транспорт сам читает только для `delayed_apply`; `connect_error` и `timeout_before` его не
+    трогают. Одно из `times` срабатываний тратится, только когда брошен сбой теста: если чтение тела или
+    внутренний транспорт упали раньше, правило остаётся.
+
     Внутренний транспорт не закрывается: один экземпляр переживает перезапуск приложения.
     """
 
@@ -115,6 +133,7 @@ class FaultInjectingTransport(httpx.AsyncBaseTransport):
         self._faults: list[_Fault] = []
         self._delayed: list[httpx.Request] = []
         self._forwarded: list[httpx.Request] = []
+        self._release_lock = asyncio.Lock()
 
     def add(self, method: str, path_glob: str, mode: FaultMode, times: int = 1) -> None:
         """Добавить сбой для ближайших `times` подходящих запросов.
@@ -135,34 +154,35 @@ class FaultInjectingTransport(httpx.AsyncBaseTransport):
         return sum(_matches(request, method, path_glob) for request in self._forwarded)
 
     async def release_delayed(self) -> list[httpx.Response]:
-        """«Позднее применение»: передать отложенные запросы по порядку и вернуть ответы на них."""
+        """«Позднее применение»: передать отложенные запросы и вернуть ответы на них.
+
+        Запросы применяются по одному, строго в порядке поступления, в том числе при параллельных вызовах:
+        второй вызов ждёт первый и получает только то, что тому не досталось.
+        """
         responses: list[httpx.Response] = []
-        while self._delayed:
-            responses.append(await self._apply(self._delayed.pop(0)))
+        async with self._release_lock:
+            while self._delayed:
+                responses.append(await self._apply(self._delayed.pop(0)))
         return responses
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         fault = self._take(request)
         if fault is None:
             return await self._forward(request)
-        # Тело читается сразу: отложенный запрос применяется, когда поток отправителя уже не нужен.
-        await request.aread()
-        match fault.mode:
-            case "connect_error":
-                raise httpx.ConnectError("Сбой теста: соединение не установлено", request=request)
-            case "timeout_before":
-                raise httpx.ReadTimeout("Сбой теста: таймаут до применения", request=request)
-            case "delayed_apply":
-                self._delayed.append(request)
-                raise httpx.ReadTimeout("Сбой теста: запрос применится позже", request=request)
-            case "timeout_after_apply":
-                await self._apply(request)
-                raise httpx.ReadTimeout("Сбой теста: таймаут после применения", request=request)
-            case "close_after_apply":
-                await self._apply(request)
-                raise httpx.RemoteProtocolError(
-                    "Сбой теста: соединение закрыто после применения", request=request
-                )
+        try:
+            match fault.mode:
+                case "delayed_apply":
+                    # Отложенный запрос применяется, когда поток отправителя уже недоступен.
+                    await request.aread()
+                    self._delayed.append(request)
+                case "timeout_after_apply" | "close_after_apply":
+                    await self._apply(request)
+        except BaseException:
+            # Сбой теста не сработал: возвращаем занятое срабатывание.
+            fault.remaining += 1
+            raise
+        error, message = _FAULT_ERRORS[fault.mode]
+        raise error(f"Сбой теста: {message}", request=request)
 
     def _take(self, request: httpx.Request) -> _Fault | None:
         for fault in self._faults:
@@ -212,22 +232,65 @@ class Barrier:
             await point.wait()
 
 
+def _start(awaitable: Awaitable[Any]) -> "asyncio.Future[Any]":
+    """Запустить как задачу; задача из корутины называется именем её функции — оно попадёт в ошибку."""
+    if asyncio.iscoroutine(awaitable):
+        return asyncio.create_task(awaitable, name=getattr(awaitable, "__qualname__", None))
+    return asyncio.ensure_future(awaitable)
+
+
+def _unfinished_names(tasks: Sequence["asyncio.Future[Any]"]) -> list[str]:
+    return [
+        task.get_name() if isinstance(task, asyncio.Task) else repr(task) for task in tasks if not task.done()
+    ]
+
+
+async def _cancel_and_wait(tasks: Sequence["asyncio.Future[Any]"]) -> list[str]:
+    """Отменить незавершённые задачи с ограниченным ожиданием; вернуть имена переживших первую отмену."""
+    stuck: list[str] = []
+    for attempt in range(2):
+        pending = [task for task in tasks if not task.done()]
+        if not pending:
+            break
+        for task in pending:
+            # Повторная отмена прерывает ожидание в `finally`, чтобы задача не пережила тест.
+            task.cancel()
+        await asyncio.wait(pending, timeout=CANCEL_WAIT_SECONDS)
+        if attempt == 0:
+            stuck = _unfinished_names(tasks)
+    return stuck
+
+
 async def run_concurrently(
-    *coros: Awaitable[Any], timeout_seconds: float = CONCURRENCY_TIMEOUT_SECONDS
+    *coros: Awaitable[Any],
+    timeout: float = CONCURRENCY_TIMEOUT_SECONDS,  # noqa: ASYNC109
 ) -> list[Any]:
     """`asyncio.gather` с общим таймаутом (по умолчанию 5 с); результаты — в порядке аргументов.
 
-    При ошибке одной задачи или таймауте остальные отменяются и дожидаются завершения, чтобы не работать
-    после конца теста.
+    При ошибке одной задачи или таймауте остальные отменяются. Управление возвращается не позже чем через
+    `timeout` + 1 с, даже если задача не завершается после отмены (например, ждёт в `finally`): тогда
+    бросается `TimeoutError` с именами зависших задач, а ошибка другой задачи остаётся его причиной.
+    Блокирующий event loop код этим не прервать.
     """
-    tasks = [asyncio.ensure_future(coro) for coro in coros]
+    tasks = [_start(coro) for coro in coros]
+    gathered = asyncio.gather(*tasks)
+    # Исход забирается всегда, иначе asyncio сообщит о непрочитанном исключении.
+    gathered.add_done_callback(lambda future: future.cancelled() or future.exception())
     try:
-        async with asyncio.timeout(timeout_seconds):
-            return list(await asyncio.gather(*tasks))
+        # `asyncio.wait` по таймауту ничего не отменяет и не ждёт отменённых — это делается ниже.
+        done, _ = await asyncio.wait([gathered], timeout=timeout)
+        late = [] if done else _unfinished_names(tasks)
     finally:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        stuck = await _cancel_and_wait(tasks)
+    if done and not stuck:
+        return list(gathered.result())
+    problems = []
+    if late:
+        problems.append(f"не завершились за {timeout} с: {', '.join(late)}")
+    if stuck:
+        problems.append(f"не завершились после отмены: {', '.join(stuck)}")
+    cause = gathered.exception() if done else None
+    raise TimeoutError(f"Задачи {'; '.join(problems)}") from cause
 
 
 # --- Логи и БД ---
@@ -251,6 +314,86 @@ async def count_rows(s: AsyncSession, model: type[Base], **filters: Any) -> int:
     """Число строк модели, у которых колонки равны значениям из `filters` (без фильтров — всех)."""
     statement = select(func.count()).select_from(model).filter_by(**filters)
     return (await s.scalar(statement)) or 0
+
+
+# --- Изоляция тестов ---
+
+
+@dataclass
+class _LoggerState:
+    level: int
+    handlers: list[logging.Handler]
+    filters: list[Any]
+    propagate: bool
+    disabled: bool
+
+
+def _stdlib_loggers() -> dict[str, logging.Logger]:
+    """Корневой (под именем `""`) и все созданные именованные логгеры."""
+    named = {
+        name: logger
+        for name, logger in logging.root.manager.loggerDict.items()
+        if isinstance(logger, logging.Logger)
+    }
+    return {"": logging.root, **named}
+
+
+def _is_pytest_handler(handler: logging.Handler) -> bool:
+    # pytest сам ставит и снимает свои обработчики на каждой фазе теста: их не запоминаем и не трогаем.
+    return type(handler).__module__.startswith("_pytest")
+
+
+def _snapshot_logging() -> dict[str, _LoggerState]:
+    return {
+        name: _LoggerState(
+            level=logger.level,
+            handlers=[handler for handler in logger.handlers if not _is_pytest_handler(handler)],
+            filters=list(logger.filters),
+            propagate=logger.propagate,
+            disabled=logger.disabled,
+        )
+        for name, logger in _stdlib_loggers().items()
+    }
+
+
+def _restore_logging(saved: dict[str, _LoggerState]) -> None:
+    """Вернуть логгеры к снимку; появившиеся после него — к настройкам нового логгера."""
+    kept = {handler for state in saved.values() for handler in state.handlers}
+    for name, logger in _stdlib_loggers().items():
+        state = saved.get(name) or _LoggerState(logging.NOTSET, [], [], propagate=True, disabled=False)
+        pytest_handlers = [handler for handler in logger.handlers if _is_pytest_handler(handler)]
+        for handler in logger.handlers:
+            if handler not in kept and not _is_pytest_handler(handler):
+                handler.close()  # например, файл логов, открытый тестом
+        logger.handlers[:] = [*state.handlers, *pytest_handlers]
+        logger.filters[:] = state.filters
+        logger.setLevel(state.level)  # не присваиванием: setLevel сбрасывает кэш уровней
+        logger.propagate = state.propagate
+        logger.disabled = state.disabled
+
+
+def _reset_process_state() -> None:
+    campaign_locks._locks.clear()
+    campaign_locks.in_flight_pushes.clear()
+    clear_settings_cache()
+    structlog.reset_defaults()
+    structlog.contextvars.clear_contextvars()
+
+
+@contextmanager
+def isolated_global_state() -> Iterator[None]:
+    """Не дать глобальному состоянию процесса перетекать между тестами (autouse-фикстура стенда).
+
+    До и после блока: `campaign_locks` пуст, кэш `get_settings` сброшен, structlog — с настройками по
+    умолчанию и без контекста. Логгеры stdlib после блока возвращаются к состоянию до него.
+    """
+    saved_logging = _snapshot_logging()
+    _reset_process_state()
+    try:
+        yield
+    finally:
+        _reset_process_state()
+        _restore_logging(saved_logging)
 
 
 # --- Приложение ---
