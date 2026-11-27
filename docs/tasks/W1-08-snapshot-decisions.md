@@ -43,7 +43,7 @@ backend/tests/unit/test_push_decision.py
 - [x] 1. `build`: целевой список — активные строки и `disabled` без изменений по `sort_order`; `removed`; pins; `pin_only` (отличие от базы только в pin).
 - [x] 2. `validate`: доли целые 0..100; сумма активных = 100 или активных нет и `confirm_empty`; дубли → ошибка; неизвестные состояния.
 - [x] 3. `as_set` — множество `(offer_id, state, share)`.
-- [ ] 4. `check_raw` (по сырому ответу: дубли, неизвестный state, не landings), `decide_before_put`, `decide_recovery` с правилом settle.
+- [x] 4. `check_raw` (по сырому ответу: дубли, неизвестный state, не landings), `decide_before_put`, `decide_recovery` с правилом settle.
 - [ ] 5. Тесты, `verify`.
 
 ## Тесты
@@ -79,4 +79,4 @@ _(пусто)_
 
 ## Журнал
 
-итерация 1: сделал `build`, `validate` (`FieldError.field` — код ошибки), `as_set` и тесты; дальше `push_decision`
+итерация 1: сделал `build`, `validate` (`FieldError.field` — код ошибки), `as_set`, `push_decision` и тесты; дальше `verify`
