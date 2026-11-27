@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | review |
 | Волна | 0 (после W0-04) |
 | Сложность | M |
 | Требования PRD | OBS-2 (фронт), NFR-10 |
@@ -49,12 +49,12 @@ frontend/components.json
 
 ## План
 
-- [ ] 1. `npx shadcn add` для компонентов из `06-frontend.md`.
-- [ ] 2. Маршруты, `Layout` (навигация, индикатор профиля из `useSystemStatus`, `<Toaster />`, `<ErrorBoundary>` вокруг `<Outlet />`), заглушки страниц, заглушки `logger.ts`/`sentry.ts`/`ErrorBoundary.tsx` и их вызовы в точках сборки.
-- [ ] 3. `api/` — клиент, ошибки, query client, типы, все хуки.
-- [ ] 4. `lib/` — request-id, countries, format (даты, доли «33 → 25»).
-- [ ] 5. Тестовая обвязка: setup (jest-dom, MSW lifecycle), render, msw, factories.
-- [ ] 6. Тесты, `verify`.
+- [x] 1. `npx shadcn add` для компонентов из `06-frontend.md`.
+- [x] 2. Маршруты, `Layout` (навигация, индикатор профиля из `useSystemStatus`, `<Toaster />`, `<ErrorBoundary>` вокруг `<Outlet />`), заглушки страниц, заглушки `logger.ts`/`sentry.ts`/`ErrorBoundary.tsx` и их вызовы в точках сборки.
+- [x] 3. `api/` — клиент, ошибки, query client, типы, все хуки.
+- [x] 4. `lib/` — request-id, countries, format (даты, доли «33 → 25»).
+- [x] 5. Тестовая обвязка: setup (jest-dom, MSW lifecycle), render, msw, factories.
+- [x] 6. Тесты, `verify`.
 
 ## Тесты
 
@@ -75,12 +75,12 @@ frontend/components.json
 
 ## Критерии приёмки
 
-- [ ] Все тесты из «Тесты» существуют и проходят.
-- [ ] `verify` проходит целиком.
-- [ ] Изменены только файлы из «Владеет».
-- [ ] Хук есть для каждого эндпоинта `03-backend-api.md`, типы — только из `schema.d.ts` (ручных дублей моделей нет).
-- [ ] `refetchOnWindowFocus` выключен глобально (проверено тестом или явной проверкой конфигурации в `client.test.ts`).
-- [ ] Все тексты UI на русском.
+- [x] Все тесты из «Тесты» существуют и проходят.
+- [x] `verify` проходит целиком.
+- [x] Изменены только файлы из «Владеет».
+- [x] Хук есть для каждого эндпоинта `03-backend-api.md`, типы — только из `schema.d.ts` (ручных дублей моделей нет).
+- [x] `refetchOnWindowFocus` выключен глобально (проверено тестом или явной проверкой конфигурации в `client.test.ts`).
+- [x] Все тексты UI на русском.
 
 ## Блокеры
 
@@ -88,4 +88,5 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+- итерация 1: пункт 1 — компоненты shadcn (`form` взят из стиля new-york-v4, в radix-nova он пуст; добавлен `collapsible` для создаватора); дальше пункт 2.
+- итерация 1: пункты 2–6 — каркас, API-клиент и хуки, `lib/`, тестовый стенд, 118 тестов; `verify` проходит, навигация проверена в Chrome. Хуки сделаны по списку из «Контракта» (плюс `useRefreshCampaigns` для кнопки «Обновить»); у `/health`, `/health/ready`, `/metrics`, `/api/client-logs` хуков нет (не данные UI, логи шлёт `logger`), типы и MSW-обработчики есть. `useFetchCampaign(id)`, `usePush(id)`, `useRecheck(id)`, `useStreamEvents(id)` привязаны к id. Английские подписи shadcn переведены в `components/ui` (после `shadcn add --overwrite` перевести снова, ловит `ui-labels.test.tsx`). Общий toast ошибки из `06-frontend.md` («Код: …» + копирование) в контракт не входит и не делался; дальше — приёмка.

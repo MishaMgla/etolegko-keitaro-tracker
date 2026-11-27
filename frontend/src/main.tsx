@@ -1,7 +1,15 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
+import { App } from '@/App';
+import { initLogger } from '@/lib/logger';
+import { initSentry } from '@/lib/sentry';
+
 import './index.css';
+
+// До рендера, чтобы поймать и ошибки первого кадра.
+initLogger();
+initSentry();
 
 const root = document.getElementById('root');
 if (!root) {
@@ -10,8 +18,6 @@ if (!root) {
 
 createRoot(root).render(
   <StrictMode>
-    <main className="p-6">
-      <h1 className="text-2xl font-semibold">Keitaro: кампании и офферы</h1>
-    </main>
+    <App />
   </StrictMode>,
 );
