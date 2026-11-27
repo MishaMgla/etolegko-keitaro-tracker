@@ -9,6 +9,7 @@ from starlette.exceptions import HTTPException
 from starlette.types import Receive, Scope, Send
 
 from fake_keitaro.api import router as api_router
+from fake_keitaro.control import router as control_router
 from fake_keitaro.errors import ApiError, error_response
 from fake_keitaro.gateway import api_path, serve_api
 from fake_keitaro.seed import load_catalog
@@ -56,11 +57,8 @@ def create_app(seed_dir: Path | None = None, control_enabled: bool | None = None
     app.add_exception_handler(ApiError, _handle_api_error)
     app.add_exception_handler(HTTPException, _handle_http_error)
     app.include_router(api_router)
-
-    @app.get("/__fake__/ping")
-    async def ping() -> dict[str, str]:
-        return {"status": "ok"}
-
+    if app.state.control_enabled:
+        app.include_router(control_router)
     return app
 
 
