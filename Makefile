@@ -46,8 +46,9 @@ up:
 down:
 	docker compose down
 
+# TypeScript-типы фронта из OpenAPI бэкенда; CI проверяет, что файл в репозитории свежий.
 types:
-	@echo "types: появится в W0-02"
+	bash scripts/gen_types.sh
 
 backup:
 	@echo "backup: пока не реализовано"

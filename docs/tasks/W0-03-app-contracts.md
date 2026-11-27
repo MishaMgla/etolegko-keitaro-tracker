@@ -84,7 +84,7 @@ backend/tests/test_app_contracts.py
 - [x] 3. `keitaro/` — схемы ответов по фикстурам, иерархия ошибок (с `may_have_applied`), класс клиента с сигнатурами.
 - [x] 4. `services/*`, `locks.py`, `logging.py`, `observability.py`, `metrics.py`, `sentry.py` — сигнатуры, dataclass, заглушки.
 - [x] 5. `main.py` со всеми хуками.
-- [ ] 6. `scripts/gen_types.sh`, `make types`, `schema.d.ts`, джоба CI `types` (`make types && git diff --exit-code frontend/src/api/schema.d.ts`).
+- [x] 6. `scripts/gen_types.sh`, `make types`, `schema.d.ts`, джоба CI `types` (`make types && git diff --exit-code frontend/src/api/schema.d.ts`).
 - [ ] 7. Тесты, `verify`.
 
 ## Тесты
