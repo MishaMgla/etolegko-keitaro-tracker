@@ -1,0 +1,6 @@
+{
+ "unauthorized_401": {"error": "Unauthorized"},
+ "campaign_not_found_404": {"error": "Campaign not found"},
+ "unknown_offer_on_put_406": {"error": "offers: offer 99999999 does not exist"},
+ "invalid_offer_state_406": {"error": "offer.state: 'weird' is not one of ['active', 'disabled']"}
+}

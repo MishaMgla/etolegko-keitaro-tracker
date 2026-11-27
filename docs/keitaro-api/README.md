@@ -4,6 +4,7 @@
 |---|---|
 | [endpoints.md](endpoints.md) | Эндпоинты эмулятора и как мы их используем |
 | [payloads.md](payloads.md) | ✅ Проверенные на эмуляторе форматы кампании и потоков, поведение PUT, ошибки |
+| [fixtures/](fixtures/README.md) | Реальные ответы эмулятора целиком — для контрактных тестов и fake Keitaro |
 | [catalog.md](catalog.md) | Содержимое справочников эмулятора: домен, группа, источник, офферы |
 | [emulator-openapi.json](emulator-openapi.json) | Что **реализовано** в эмуляторе. Снимок `GET https://keitaro-for-tests.etolegko.com/openapi.json` (2026-11-27) |
 | [keitaro-official-openapi.json](keitaro-official-openapi.json) | Официальная спецификация Keitaro Admin API v1, полная (87 путей, 263 КБ). Снимок `https://admin-api.docs.keitaro.io/openapi.json` (2026-11-27). Большой файл: искать в нём через `jq`/`grep`, целиком не читать |
