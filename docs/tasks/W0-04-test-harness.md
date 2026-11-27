@@ -70,8 +70,8 @@ backend/tests/**/__init__.py
 ## План
 
 - [x] 1. Копия фикстур Keitaro.
-- [ ] 2. `conftest.py` — фикстуры из контракта.
-- [ ] 3. `factories.py`, `keitaro_mock.py`, `helpers.py`.
+- [x] 2. `conftest.py` — фикстуры из контракта.
+- [x] 3. `factories.py`, `keitaro_mock.py`, `helpers.py`.
 - [ ] 4. Дымовые тесты, `verify`.
 
 ## Тесты
@@ -109,3 +109,4 @@ _(пусто)_
 ## Журнал
 
 - итерация 1: скопировал фикстуры Keitaro в `backend/tests/fixtures/keitaro/` (побайтно); дальше — `conftest.py`.
+- итерация 1: `conftest.py`, `factories.py`, `keitaro_mock.py`, `helpers.py`; сверх контракта: фикстура `unstarted_app` (точка подключения fake до lifespan), прогрев каталога в ней отключён (маркер `catalog_warmup` оставляет), проглоченный незамоканный запрос роняет тест при teardown, `control_enabled=True` передаётся fake только если `create_app` его принимает (до W1-05 не принимает); дальше — дымовые тесты.
