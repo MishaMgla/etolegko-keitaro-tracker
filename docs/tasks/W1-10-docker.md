@@ -53,7 +53,7 @@ README.md
 - [x] 3. `docker-compose.yml`, `docker-compose.e2e.yml`.
 - [x] 4. `scripts/check_compose.sh`: `docker compose config -q` для обоих вариантов, если Docker есть; иначе — пропуск с сообщением.
 - [x] 5. `backend/tests/test_deploy_config.py` — статические проверки конфигурации (без Docker).
-- [ ] 6. Раздел «Запуск» в `README.md`: `docker compose up` (эмулятор), профиль `fake`, порт, переменные из `.env.example`.
+- [x] 6. Раздел «Запуск» в `README.md`: `docker compose up` (эмулятор), профиль `fake`, порт, переменные из `.env.example`.
 - [ ] 7. `verify`.
 
 ## Тесты
