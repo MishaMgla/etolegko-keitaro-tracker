@@ -1,11 +1,15 @@
 """Структурные логи (`docs/implementation/07-observability.md`).
 
 События structlog и записи stdlib (uvicorn, sqlalchemy, httpx) идут в одни и те же обработчики корневого
-логгера и оформляются одной цепочкой процессоров. Файл логов и санитайзер по значениям добавляет W1-02.
+логгера (stdout и файл с ротацией) и оформляются одной цепочкой процессоров. Санитайзер по значениям
+добавляет W1-02.
 """
 
 import logging
 import sys
+from io import TextIOWrapper
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import Any
 
 import structlog
@@ -14,6 +18,9 @@ from structlog.typing import EventDict, FilteringBoundLogger, Processor, Wrapped
 from app.config import Settings
 
 MASK = "***"
+LOG_FILE_NAME = "app.log"
+LOG_FILE_MAX_BYTES = 10 * 1024 * 1024
+LOG_FILE_BACKUP_COUNT = 5
 _SECRET_KEYS = frozenset(
     {"api-key", "api_key", "apikey", "authorization", "token", "password", "secret", "dsn"}
 )
@@ -74,6 +81,27 @@ class _StdoutHandler(_SafeErrors):
             print(self.format(record), file=sys.stdout, flush=True)
         except Exception:
             self.handleError(record)
+
+
+class _FileHandler(_SafeErrors, RotatingFileHandler):
+    """Файл логов с ротацией.
+
+    Каталог и файл появляются при первой записи: сборка приложения (в том числе импорт `app.main`) ничего
+    не создаёт на диске.
+    """
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(
+            path,
+            maxBytes=LOG_FILE_MAX_BYTES,
+            backupCount=LOG_FILE_BACKUP_COUNT,
+            encoding="utf-8",
+            delay=True,
+        )
+
+    def _open(self) -> TextIOWrapper:
+        Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
+        return super()._open()
 
 
 def _app_logger(*_args: Any) -> logging.Logger:
@@ -144,7 +172,12 @@ def configure_logging(settings: Settings) -> None:
     level = logging.getLevelNamesMapping()[settings.log_level]
     stdout = _StdoutHandler()
     stdout.setFormatter(_formatter(settings.log_format))
-    _install_handlers([stdout], level)
+    handlers: list[logging.Handler] = [stdout]
+    if settings.log_file_enabled:
+        file = _FileHandler(settings.log_dir / LOG_FILE_NAME)
+        file.setFormatter(_formatter("json"))
+        handlers.append(file)
+    _install_handlers(handlers, level)
     _route_stdlib(level)
     structlog.configure(
         processors=[*_event_processors(), structlog.stdlib.ProcessorFormatter.wrap_for_formatter],

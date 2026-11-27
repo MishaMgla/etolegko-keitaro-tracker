@@ -4,11 +4,14 @@ import json
 import logging
 from collections.abc import Iterator
 from datetime import datetime, timedelta
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import Any
 
 import pytest
 import structlog
 
+from app import logging as app_logging
 from app.config import Settings
 from app.logging import configure_logging, get_logger
 
@@ -18,6 +21,12 @@ def json_settings(settings: Settings) -> Iterator[Settings]:
     prepared = settings.model_copy(update={"log_format": "json"})
     configure_logging(prepared)
     yield prepared
+
+
+@pytest.fixture
+def file_settings(settings: Settings) -> Settings:
+    """Файл логов включён; формат stdout — `console`, чтобы проверить, что файл всё равно в JSON."""
+    return settings.model_copy(update={"log_file_enabled": True, "log_format": "console"})
 
 
 def _records(output: str) -> list[dict[str, Any]]:
@@ -134,6 +143,82 @@ def test_broken_record_does_not_leak_arguments(
     assert "some.library" in captured.err
     assert "TypeError" in captured.err
     assert "argument-that-must-not-be-printed" not in captured.out + captured.err
+
+
+def _file_records(settings: Settings, name: str = "app.log") -> list[dict[str, Any]]:
+    return _records((settings.log_dir / name).read_text(encoding="utf-8"))
+
+
+def test_file_is_json_with_structlog_and_stdlib(file_settings: Settings) -> None:
+    configure_logging(file_settings)
+
+    get_logger().info("из приложения", a=1)
+    logging.getLogger("uvicorn.error").error("boom")
+
+    assert file_settings.log_dir == file_settings.data_dir / "fake" / "logs"
+    records = _file_records(file_settings)
+    assert [record["event"] for record in records] == ["из приложения", "boom"]
+    assert records[0]["a"] == 1
+
+
+def test_file_created_only_on_first_record(file_settings: Settings) -> None:
+    configure_logging(file_settings)
+    assert not file_settings.log_dir.exists()
+
+    get_logger().info("x")
+
+    assert (file_settings.log_dir / "app.log").is_file()
+
+
+def test_file_disabled(settings: Settings) -> None:
+    configure_logging(settings.model_copy(update={"log_file_enabled": False}))
+
+    get_logger().info("x")
+
+    assert not settings.log_dir.exists()
+
+
+def test_file_rotation_limits(file_settings: Settings) -> None:
+    configure_logging(file_settings)
+
+    [handler] = [h for h in logging.getLogger().handlers if isinstance(h, RotatingFileHandler)]
+
+    assert (handler.maxBytes, handler.backupCount) == (10 * 1024 * 1024, 5)
+    assert Path(handler.baseFilename) == (file_settings.log_dir / "app.log").resolve()
+
+
+def test_file_rotation(file_settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app_logging, "LOG_FILE_MAX_BYTES", 1024)
+    configure_logging(file_settings)
+
+    for number in range(50):
+        # С дополнением в файл помещается не больше пяти строк: вытеснение старых гарантировано.
+        get_logger().info("rotation", number=number, padding="x" * 100)
+
+    files = sorted(path.name for path in file_settings.log_dir.iterdir())
+    assert files == ["app.log", *(f"app.log.{index}" for index in range(1, 6))]
+    numbers: list[int] = []
+    # От старого файла к новому; каждая строка каждого файла — валидный JSON (проверяет `_records`).
+    for name in [*reversed(files[1:]), files[0]]:
+        assert (file_settings.log_dir / name).stat().st_size <= 1024
+        numbers += [record["number"] for record in _file_records(file_settings, name)]
+    # Старейшие записи вытеснены, оставшиеся идут без пропусков и повторов.
+    assert numbers == list(range(numbers[0], 50))
+
+
+def test_unwritable_log_file_does_not_break_the_app(
+    file_settings: Settings, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # На месте каталога логов лежит файл: открыть app.log невозможно.
+    file_settings.log_dir.parent.mkdir(parents=True)
+    file_settings.log_dir.write_text("занято", encoding="utf-8")
+    configure_logging(file_settings)
+
+    get_logger().info("still_alive")
+
+    captured = capsys.readouterr()
+    assert "still_alive" in captured.out
+    assert "Не удалось записать лог" in captured.err
 
 
 def _own_handlers() -> list[logging.Handler]:
