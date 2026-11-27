@@ -4,7 +4,7 @@
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 _REMOTE_STATES = ("active", "disabled")
@@ -93,4 +93,107 @@ def merge(
     offer_names: Mapping[int, str],
     normalize_pending: bool,
 ) -> MergeResult:
-    raise NotImplementedError
+    """Слить локальные привязки с состоянием Keitaro (шаги 1–4 «Fetch (слияние)» из features.md).
+
+    Доли не пересчитываются: при `needs_recompute=True` вызывающий сервис применяет `shares.recompute`
+    (у активных строк черновика остаются прежние доли), иначе доли черновика уже равны базе.
+    Каждый элемент `external_changes` — изменение базы одной привязки:
+    `{"offer_id": 1, "before": {"status": …, "share": …}, "after": {"status": …, "share": …}}`;
+    у нового оффера `before` — `none` с долей 0.
+    """
+    remote_by_id: dict[int, RemoteOffer] = {}
+    duplicates: dict[int, None] = {}  # упорядоченное множество
+    for offer in remote:
+        if offer.offer_id in remote_by_id:
+            duplicates[offer.offer_id] = None
+        else:
+            remote_by_id[offer.offer_id] = offer
+
+    bindings: list[BindingState] = []
+    external_changes: list[dict[str, Any]] = []
+    for row in local:
+        merged = _merge_binding(row, remote_by_id.get(row.offer_id))
+        bindings.append(merged)
+        before = (row.base_status, row.base_share)
+        if (merged.base_status, merged.base_share) != before:
+            external_changes.append(_base_change(before, merged))
+
+    known = {row.offer_id for row in local}
+    sort_order = max((row.sort_order for row in local), default=-1)
+    for offer in remote_by_id.values():
+        if offer.offer_id in known:
+            continue
+        sort_order += 1
+        added = BindingState(
+            offer_id=offer.offer_id,
+            sort_order=sort_order,
+            offer_name=offer_names.get(offer.offer_id, f"Оффер {offer.offer_id}"),
+            status=offer.state,
+            share=offer.share,
+            pinned=False,
+            base_status=offer.state,
+            base_share=offer.share,
+            base_pinned=False,
+        )
+        bindings.append(added)
+        external_changes.append(_base_change(("none", 0), added))
+
+    # Намерение пользователя — членство и pin (или «Выровнять»); отличие только в долях им не является.
+    needs_recompute = normalize_pending or any(
+        row.status != row.base_status or row.pinned != row.base_pinned for row in bindings
+    )
+    if not needs_recompute:
+        bindings = [replace(row, share=row.base_share) for row in bindings]
+
+    return MergeResult(
+        bindings=bindings,
+        base_changed=bool(external_changes),
+        external_changes=external_changes,
+        needs_recompute=needs_recompute,
+        duplicates=list(duplicates),
+    )
+
+
+def _merge_binding(row: BindingState, offer: RemoteOffer | None) -> BindingState:
+    """Новая база привязки из Keitaro и членство черновика (шаги 1–2)."""
+    if offer is not None and offer.state == "disabled":
+        # Отключением управляет только Keitaro: оно перекрывает любые правки черновика.
+        return replace(
+            row,
+            status="disabled",
+            share=offer.share,
+            pinned=False,
+            base_status="disabled",
+            base_share=offer.share,
+            base_pinned=False,
+        )
+
+    if offer is not None:
+        base_status, base_share = "active", offer.share
+        # Pin существует только у нас: он сохраняется, пока привязка остаётся активной в Keitaro.
+        base_pinned = row.base_pinned and row.base_status == "active"
+    elif row.base_status == "none":
+        base_status, base_share, base_pinned = "none", 0, False
+    else:
+        base_status, base_share, base_pinned = "removed", 0, False
+
+    # Членство, которое пользователь не менял, следует за Keitaro; его правка сохраняется.
+    status = base_status if row.status == row.base_status else row.status
+    removed = status == "removed"
+    return replace(
+        row,
+        status=status,
+        share=0 if removed else row.share,
+        pinned=False if removed else row.pinned,
+        base_status=base_status,
+        base_share=base_share,
+        base_pinned=base_pinned,
+    )
+
+
+def _base_change(before: tuple[str, int], row: BindingState) -> dict[str, Any]:
+    return {
+        "offer_id": row.offer_id,
+        "before": {"status": before[0], "share": before[1]},
+        "after": {"status": row.base_status, "share": row.base_share},
+    }
