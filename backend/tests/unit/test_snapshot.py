@@ -1,7 +1,10 @@
+from typing import Any
+
 import pytest
 
+from app import errors
 from app.services.merge import BindingState
-from app.services.snapshot import build
+from app.services.snapshot import Snapshot, build, validate
 
 
 def row(
@@ -113,3 +116,85 @@ def test_pin_only_when_only_pins_differ(rows: list[BindingState]) -> None:
 )
 def test_not_pin_only_otherwise(rows: list[BindingState]) -> None:
     assert build(rows).pin_only is False
+
+
+# --- validate ---
+
+
+def snap(*offers: tuple[int, Any, Any]) -> Snapshot:
+    return Snapshot(offers=offers, removed=frozenset(), pins={}, pin_only=False)
+
+
+def codes(snapshot: Snapshot, confirm_empty: bool = False, has_duplicates: bool = False) -> list[str]:
+    return [error["field"] for error in validate(snapshot, confirm_empty, has_duplicates)]
+
+
+@pytest.mark.parametrize(
+    "snapshot",
+    [
+        pytest.param(snap((1, "active", 100)), id="single"),
+        pytest.param(snap((1, "active", 34), (2, "active", 33), (3, "active", 33)), id="three"),
+        pytest.param(snap((1, "active", 100), (2, "active", 0)), id="zero-share"),
+        pytest.param(snap((1, "active", 100), (2, "disabled", 40)), id="disabled-not-in-sum"),
+    ],
+)
+def test_validate_accepts_sum_100(snapshot: Snapshot) -> None:
+    assert validate(snapshot, confirm_empty=False, has_duplicates=False) == []
+
+
+@pytest.mark.parametrize(
+    ("shares", "total"),
+    [((50, 40), 90), ((60, 50), 110), ((0, 0), 0)],
+)
+@pytest.mark.parametrize("confirm_empty", [False, True])
+def test_validate_rejects_wrong_sum(shares: tuple[int, int], total: int, confirm_empty: bool) -> None:
+    snapshot = snap((1, "active", shares[0]), (2, "active", shares[1]))
+
+    found = validate(snapshot, confirm_empty, has_duplicates=False)
+
+    expected = errors.invalid_share_sum(total)
+    assert found == [{"field": "invalid_share_sum", "message": expected.detail}]
+
+
+@pytest.mark.parametrize(
+    "snapshot",
+    [
+        pytest.param(snap(), id="no-offers"),
+        pytest.param(snap((1, "disabled", 100)), id="only-disabled"),
+    ],
+)
+def test_validate_empty_push_requires_confirmation(snapshot: Snapshot) -> None:
+    found = validate(snapshot, confirm_empty=False, has_duplicates=False)
+
+    expected = errors.empty_push_not_confirmed()
+    assert found == [{"field": "empty_push_not_confirmed", "message": expected.detail}]
+    assert validate(snapshot, confirm_empty=True, has_duplicates=False) == []
+
+
+def test_validate_rejects_stream_with_duplicates() -> None:
+    assert codes(snap((1, "active", 100)), has_duplicates=True) == ["duplicates"]
+
+
+def test_validate_rejects_repeated_offer_in_snapshot() -> None:
+    assert codes(snap((1, "active", 50), (1, "active", 50))) == ["duplicates"]
+
+
+def test_validate_rejects_unknown_state() -> None:
+    snapshot = snap((1, "active", 100), (2, "weird", 0))
+
+    found = validate(snapshot, confirm_empty=False, has_duplicates=False)
+
+    assert [error["field"] for error in found] == ["invalid_state"]
+    assert "2" in found[0]["message"]
+
+
+@pytest.mark.parametrize("share", [-1, 101, 50.0, "100", True, None])
+@pytest.mark.parametrize("state", ["active", "disabled"])
+def test_validate_rejects_bad_share(state: str, share: Any) -> None:
+    assert codes(snap((1, state, share))) == ["invalid_share"]
+
+
+def test_validate_reports_all_problems() -> None:
+    snapshot = snap((1, "weird", 0), (2, "active", 90))
+
+    assert codes(snapshot, has_duplicates=True) == ["duplicates", "invalid_state", "invalid_share_sum"]
