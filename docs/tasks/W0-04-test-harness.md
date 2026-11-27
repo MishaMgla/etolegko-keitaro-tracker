@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 0 (после W0-03) |
 | Сложность | M |
 | Требования PRD | NFR-3 |
@@ -69,7 +69,7 @@ backend/tests/**/__init__.py
 
 ## План
 
-- [ ] 1. Копия фикстур Keitaro.
+- [x] 1. Копия фикстур Keitaro.
 - [ ] 2. `conftest.py` — фикстуры из контракта.
 - [ ] 3. `factories.py`, `keitaro_mock.py`, `helpers.py`.
 - [ ] 4. Дымовые тесты, `verify`.
@@ -108,4 +108,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+- итерация 1: скопировал фикстуры Keitaro в `backend/tests/fixtures/keitaro/` (побайтно); дальше — `conftest.py`.
