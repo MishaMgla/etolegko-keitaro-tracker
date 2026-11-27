@@ -64,8 +64,8 @@ backend/tests/integration/__init__.py
 ## План
 
 - [x] 1. `config.py` (профили, URL по умолчанию, ключ ≥ 8, `allowed_origins` от `APP_PORT`, `secret_values`), `clock.py`.
-- [ ] 2. `db_types.UTCDateTime`, `models.py` со всеми колонками, `NOT NULL`, именованными CHECK, индексами, частичным `ux_pushes_pending` (`sqlite_where`).
-- [ ] 3. Alembic (async `env.py`, `render_as_batch=True`, URL из `Settings`), миграция `0001_initial`.
+- [x] 2. `db_types.UTCDateTime`, `models.py` со всеми колонками, `NOT NULL`, именованными CHECK, индексами, частичным `ux_pushes_pending` (`sqlite_where`).
+- [x] 3. Alembic (async `env.py`, `render_as_batch=True`, URL из `Settings`), миграция `0001_initial`.
 - [ ] 4. `db.py` — рабочий минимум с итоговыми сигнатурами.
 - [ ] 5. `errors.py`, `queries.py`, `countries.py`.
 - [ ] 6. Тесты, `verify`.
@@ -101,3 +101,4 @@ _(пусто)_
 ## Журнал
 
 - итерация 1: пункт 1 — `config.py`, `clock.py`, тесты (`override_settings(settings)` — контекстный менеджер, `.env` модуль сам не читает); дальше пункт 2.
+- итерация 1: пункты 2–3 — типы, модели, Alembic и `0001_initial`, `test_schema.py` (добавлен CHECK `ck_operation_log_kind`; связи только child→parent с `lazy="raise"`; `db.py` и `queries.py` уже в коммите, их импортирует env.py); дальше тесты и пункты 4–5.
