@@ -42,7 +42,7 @@ fake_keitaro/Dockerfile
 ## План
 
 - [x] 1. Состояние в памяти, сид из `seed/`, счётчики ID (кампании с 1000, потоки с 5000, привязки с 9000), журнал вызовов.
-- [ ] 2. `/admin_api/v1`: campaigns (GET list/one, POST, DELETE), streams (POST, GET, PUT), `campaigns/{id}/streams`, offers, groups, domains, traffic_sources; Api-Key; форматы как в фикстурах; правила PUT (замена списка, сохранение `id` привязки, 406 на неизвестный оффер и `state`, без проверки суммы).
+- [x] 2. `/admin_api/v1`: campaigns (GET list/one, POST, DELETE), streams (POST, GET, PUT), `campaigns/{id}/streams`, offers, groups, domains, traffic_sources; Api-Key; форматы как в фикстурах; правила PUT (замена списка, сохранение `id` привязки, 406 на неизвестный оффер и `state`, без проверки суммы).
 - [ ] 3. Управляющие эндпоинты и сценарный сид `video` (кампания «Video demo», поток Flow 1 redirect AU→google, Flow 2 landings с тремя офферами 34/33/33).
 - [ ] 4. Режимы сбоев (задержки — `asyncio.sleep`; `close_connection` — закрытие транспорта без ответа).
 - [ ] 5. `Dockerfile` (uvicorn, порт 8090, непривилегированный пользователь).
@@ -97,3 +97,4 @@ _(пусто)_
 ## Журнал
 
 - итерация 1: пункт 1 — `seed/` (копия фикстур), `seed.py`, `state.py` (счётчики, журнал вызовов), `create_app(seed_dir, control_enabled)`; дальше — Admin API.
+- итерация 1: пункт 2 — `/admin_api/v1` (кампании, потоки, справочники), `Api-Key`, правила PUT, тесты форм по фикстурам; дальше — управление и сид `video`.

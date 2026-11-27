@@ -3,10 +3,40 @@
 import os
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
+from fastapi.exception_handlers import http_exception_handler
+from starlette.exceptions import HTTPException
+from starlette.types import Receive, Scope, Send
 
+from fake_keitaro.api import router as api_router
+from fake_keitaro.errors import ApiError, error_response
+from fake_keitaro.gateway import api_path, serve_api
 from fake_keitaro.seed import load_catalog
 from fake_keitaro.state import FakeState
+
+
+class FakeKeitaroApp(FastAPI):
+    """FastAPI, у которого вызовы Admin API проходят через `gateway` до всей цепочки middleware."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path = api_path(scope["path"]) if scope["type"] == "http" else None
+        if path is None:
+            await super().__call__(scope, receive, send)
+            return
+        await serve_api(self.state.fake, super().__call__, path, scope, receive, send)
+
+
+async def _handle_api_error(request: Request, error: Exception) -> Response:
+    assert isinstance(error, ApiError)  # noqa: S101 - обработчик зарегистрирован на этот класс
+    return error_response(error.status_code, error.message)
+
+
+async def _handle_http_error(request: Request, error: Exception) -> Response:
+    assert isinstance(error, HTTPException)  # noqa: S101 - обработчик зарегистрирован на этот класс
+    # Неизвестный путь или метод внутри Admin API тоже отвечает в формате эмулятора.
+    if api_path(request.url.path) is not None:
+        return error_response(error.status_code, str(error.detail))
+    return await http_exception_handler(request, error)
 
 
 def _control_enabled_from_env() -> bool:
@@ -20,9 +50,12 @@ def create_app(seed_dir: Path | None = None, control_enabled: bool | None = None
     (по умолчанию `fake_keitaro/seed`). `control_enabled` включает `/__fake__/*`; если не задан,
     берётся из переменной окружения `FAKE_CONTROL_ENABLED`.
     """
-    app = FastAPI(title="fake-keitaro")
+    app = FakeKeitaroApp(title="fake-keitaro")
     app.state.fake = FakeState(load_catalog(seed_dir))
     app.state.control_enabled = _control_enabled_from_env() if control_enabled is None else control_enabled
+    app.add_exception_handler(ApiError, _handle_api_error)
+    app.add_exception_handler(HTTPException, _handle_http_error)
+    app.include_router(api_router)
 
     @app.get("/__fake__/ping")
     async def ping() -> dict[str, str]:
