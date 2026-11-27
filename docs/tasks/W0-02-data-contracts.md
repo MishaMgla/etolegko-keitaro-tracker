@@ -66,9 +66,9 @@ backend/tests/integration/__init__.py
 - [x] 1. `config.py` (профили, URL по умолчанию, ключ ≥ 8, `allowed_origins` от `APP_PORT`, `secret_values`), `clock.py`.
 - [x] 2. `db_types.UTCDateTime`, `models.py` со всеми колонками, `NOT NULL`, именованными CHECK, индексами, частичным `ux_pushes_pending` (`sqlite_where`).
 - [x] 3. Alembic (async `env.py`, `render_as_batch=True`, URL из `Settings`), миграция `0001_initial`.
-- [ ] 4. `db.py` — рабочий минимум с итоговыми сигнатурами.
-- [ ] 5. `errors.py`, `queries.py`, `countries.py`.
-- [ ] 6. Тесты, `verify`.
+- [x] 4. `db.py` — рабочий минимум с итоговыми сигнатурами.
+- [x] 5. `errors.py`, `queries.py`, `countries.py`.
+- [x] 6. Тесты, `verify`.
 
 ## Тесты
 
@@ -87,11 +87,11 @@ backend/tests/integration/__init__.py
 
 ## Критерии приёмки
 
-- [ ] Все тесты из «Тесты» существуют и проходят.
-- [ ] `verify` проходит целиком.
-- [ ] Изменены только файлы из «Владеет».
-- [ ] Ни один модуль не вызывает `datetime.now()`/`utcnow()` напрямую — только `app.clock.now()`.
-- [ ] Все CHECK и индексы именованы; статусы, доли, флаги и FK — `NOT NULL`.
+- [x] Все тесты из «Тесты» существуют и проходят.
+- [x] `verify` проходит целиком.
+- [x] Изменены только файлы из «Владеет».
+- [x] Ни один модуль не вызывает `datetime.now()`/`utcnow()` напрямую — только `app.clock.now()`.
+- [x] Все CHECK и индексы именованы; статусы, доли, флаги и FK — `NOT NULL`.
 - [ ] [оркестратор] Ревью диффа `gpt-6.2-sol` проведено, замечания закрыты.
 
 ## Блокеры
@@ -102,3 +102,4 @@ _(пусто)_
 
 - итерация 1: пункт 1 — `config.py`, `clock.py`, тесты (`override_settings(settings)` — контекстный менеджер, `.env` модуль сам не читает); дальше пункт 2.
 - итерация 1: пункты 2–3 — типы, модели, Alembic и `0001_initial`, `test_schema.py` (добавлен CHECK `ck_operation_log_kind`; связи только child→parent с `lazy="raise"`; `db.py` и `queries.py` уже в коммите, их импортирует env.py); дальше тесты и пункты 4–5.
+- итерация 1: пункты 4–6 — `db.py`, `queries.py`, `errors.py`, `countries.py` и тесты; `verify` проходит (156 тестов); для следующих задач: `init_db`/`dispose_db`/`check_meta` — async, `PUSH_SETTLE_SECONDS` < 3 × таймаут отклоняется конфигом, программным миграциям нельзя давать соединение с `foreign_keys=ON`; `make types` в Makefile всё ещё заглушка «появится в W0-02», но в эту задачу не входит; дальше — ревью оркестратора.
