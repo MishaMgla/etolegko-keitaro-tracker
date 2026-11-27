@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 1 |
 | Сложность | M |
 | Требования PRD | NFR-6, NFR-9 (одна база на процесс), DEV-1 (изоляция профилей) |
@@ -39,11 +39,11 @@ backend/tests/integration/test_migrations.py
 
 ## План
 
-- [ ] 1. Два движка на `sqlite+aiosqlite:///{db_path}`: `isolation_level=None` у драйвера, событие `connect` — PRAGMA (`journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`, `synchronous=NORMAL`); событие `begin` — `BEGIN` у read-движка, `BEGIN IMMEDIATE` у write-движка.
-- [ ] 2. `read_session()` / `write_tx()` — новая `AsyncSession` на вход, commit/rollback и close на выход.
-- [ ] 3. `check_meta(settings)`: первый старт пишет `keitaro_base_url` и `profile`; несовпадение → `RuntimeError` с текстом «Файл БД принадлежит другому источнику Keitaro: <url>».
-- [ ] 4. `UTCDateTime`: фиксированный формат `YYYY-MM-DDTHH:MM:SS.ffffffZ`, нормализация `astimezone(UTC)`, `ValueError` на наивных.
-- [ ] 5. Тесты, `verify`.
+- [x] 1. Два движка на `sqlite+aiosqlite:///{db_path}`: `isolation_level=None` у драйвера, событие `connect` — PRAGMA (`journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`, `synchronous=NORMAL`); событие `begin` — `BEGIN` у read-движка, `BEGIN IMMEDIATE` у write-движка.
+- [x] 2. `read_session()` / `write_tx()` — новая `AsyncSession` на вход, commit/rollback и close на выход.
+- [x] 3. `check_meta(settings)`: первый старт пишет `keitaro_base_url` и `profile`; несовпадение → `RuntimeError` с текстом «Файл БД принадлежит другому источнику Keitaro: <url>».
+- [x] 4. `UTCDateTime`: фиксированный формат `YYYY-MM-DDTHH:MM:SS.ffffffZ`, нормализация `astimezone(UTC)`, `ValueError` на наивных.
+- [x] 5. Тесты, `verify`.
 
 ## Тесты
 
@@ -70,11 +70,11 @@ backend/tests/integration/test_migrations.py
 
 ## Критерии приёмки
 
-- [ ] Все тесты из «Тесты» существуют и проходят.
-- [ ] `verify` проходит целиком.
-- [ ] Изменены только файлы из «Владеет»; сигнатуры `app/db.py` не изменились (`tests/integration/test_schema.py` и `tests/test_app_contracts.py` зелёные).
-- [ ] В коде нет `assert` для проверки входных данных.
-- [ ] Ни одна транзакция не открывается вне хелперов.
+- [x] Все тесты из «Тесты» существуют и проходят.
+- [x] `verify` проходит целиком.
+- [x] Изменены только файлы из «Владеет»; сигнатуры `app/db.py` не изменились (`tests/integration/test_schema.py` и `tests/test_app_contracts.py` зелёные).
+- [x] В коде нет `assert` для проверки входных данных.
+- [x] Ни одна транзакция не открывается вне хелперов.
 
 ## Блокеры
 
@@ -82,4 +82,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+- итерация 1: сделал пункты 1–5 (два движка, `read_session`/`write_tx`, `check_meta`, тесты; `UTCDateTime` из волны 0 уже соответствует пункту 4 — только покрыт тестами), `verify`, mypy по тестам и все 392 теста бэкенда зелёные; дальше — ревью.
