@@ -1,68 +1,60 @@
 # Формат кампании и потоков
 
-> Статус: **гипотеза**. Поля взяты из документации настоящего Keitaro Admin API v1, на эмуляторе ещё не проверены.
-> После проверки помечай поле ✅ и записывай реальный ответ.
+> Статус: ✅ **проверено на эмуляторе 2026-11-27**: создана тестовая кампания и два потока, офферы изменены через PUT, кампания удалена.
 
-## Кампания (POST /campaigns)
+## Кампания — `POST /campaigns`
 
-```json
-{
-  "name": "My campaign",
-  "domain_id": 1,
-  "group_id": 1,
-  "traffic_source_id": 1,
-  "type": "position",
-  "state": "active",
-  "cost_type": "CPC",
-  "cost_value": 0,
-  "cost_currency": "USD",
-  "cost_auto": true
-}
-```
-
-- `type: "position"` — ротация потоков «По позиции» (как на скриншоте 02). Альтернатива — `"weight"`.
-- `alias` (идентификатор вроде `wVqN1R`) Keitaro, скорее всего, сгенерирует сам.
-
-## Flow 1 — гео → Google
+Запрос (обязательно только `name`; `alias` эмулятор генерирует сам, хотя официальная спецификация требует его):
 
 ```json
-{
-  "campaign_id": 123,
-  "name": "Flow 1",
-  "type": "regular",
-  "position": 1,
-  "state": "active",
-  "schema": "redirect",
-  "action_type": "http",
-  "action_payload": "https://google.com",
-  "filters": [
-    {"name": "country", "mode": "accept", "payload": ["AU"]}
-  ]
-}
+{"name": "My campaign", "domain_id": 1813, "group_id": 10332, "traffic_source_id": 836, "type": "position", "state": "active"}
 ```
 
-## Flow 2 — офферы
+Ответ (сокращённо):
 
 ```json
-{
-  "campaign_id": 123,
-  "name": "Flow 2",
-  "type": "regular",
-  "position": 2,
-  "state": "active",
-  "schema": "landings",
-  "offers": [
-    {"offer_id": 3749, "share": 100, "state": "active"}
-  ]
-}
+{"id": 647, "alias": "364899be", "name": "My campaign", "type": "position", "state": "active",
+ "group_id": 10332, "traffic_source_id": 836, "domain_id": 1813,
+ "domain": "https://kt-emulator.test/", "group": "FORTESTS",
+ "cost_type": "CPC", "cost_value": 0, "cost_currency": "USD", "token": "...", "position": 9999,
+ "created_at": "2026-11-27 07:59:51", "updated_at": "..."}
 ```
 
-- В настоящем Keitaro офферы без лендингов задаются схемой `landings` с пустым списком `landings`. Проверить, что ждёт эмулятор.
-- Сумма `share` активных офферов должна быть 100.
+URL кампании = `domain` + `alias` → `https://kt-emulator.test/364899be`.
 
-## Что проверить первым делом
+## Flow 1 — гео → Google — `POST /streams`
 
-1. Ответ `GET /campaigns`, `GET /campaigns/{id}/streams` на существующих кампаниях — это лучший образец формата.
-2. Ответы `GET /offers`, `/groups`, `/domains`, `/traffic_sources`: поля, объём, есть ли FORTESTS / `in.posdk.xyz`.
-3. Как эмулятор валидирует потоки: ошибки при неверной схеме или сумме долей не равной 100.
-4. Значения `switch`.
+```json
+{"campaign_id": 647, "name": "Flow 1", "type": "regular", "position": 1,
+ "schema": "redirect", "action_type": "http", "action_payload": "https://google.com",
+ "filters": [{"name": "country", "mode": "accept", "payload": ["AU"]}]}
+```
+
+В ответе у фильтра появляются `id`, `stream_id`, `oid`. Значение `payload` — массив, поэтому несколько стран работают.
+
+## Flow 2 — офферы — `POST /streams`
+
+```json
+{"campaign_id": 647, "name": "Flow 2", "type": "regular", "position": 2,
+ "schema": "landings", "action_type": "http",
+ "offers": [{"offer_id": 18001, "share": 100, "state": "active"}]}
+```
+
+Привязка оффера в ответе: `{"id": 1867, "stream_id": 1174, "offer_id": 18001, "state": "active", "share": 100, "created_at": ..., "updated_at": ...}`.
+
+## Потоки кампании — `GET /campaigns/{id}/streams`
+
+Массив полных объектов `Stream`: `id, name, position, state, type, schema, action_type, action_payload, filters[], landings[], offers[], weight, collect_clicks, ...`.
+
+## Изменение офферов — `PUT /streams/{id}`
+
+- Тело `{"offers": [...]}` **заменяет список целиком**. Офферы, которых нет в новом списке, удаляются. У оставшихся сохраняется `id` привязки. Остальные поля потока не трогаются.
+- `share` — **целое** число.
+- ⚠️ **Эмулятор не проверяет сумму долей**: `50 + 40 = 90` принимается. Сумму 100 гарантирует наша обёртка.
+- Пустой список `{"offers": []}` принимается.
+- Несуществующий оффер → `406 {"error":"offers: offer 99999999 does not exist"}`.
+
+## Ошибки и удаление
+
+- Формат ошибки: `{"error": "<текст>"}`. Встречались коды 401, 404 (`Campaign not found`) и 406 (валидация).
+- `DELETE /campaigns/{id}` → 200 и объект кампании. После этого кампании нет ни в списке, ни в `GET /campaigns/{id}/streams` (404).

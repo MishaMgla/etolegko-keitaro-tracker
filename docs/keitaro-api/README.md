@@ -3,13 +3,14 @@
 | Страница | Что внутри |
 |---|---|
 | [endpoints.md](endpoints.md) | Эндпоинты эмулятора и как мы их используем |
-| [payloads.md](payloads.md) | Формат кампании и потоков (гипотезы по документации настоящего Keitaro, отмечено, что проверено) |
-| [emulator-openapi.json](emulator-openapi.json) | Снимок `GET https://keitaro-for-tests.etolegko.com/openapi.json` от 2026-11-27 |
+| [payloads.md](payloads.md) | ✅ Проверенные на эмуляторе форматы кампании и потоков, поведение PUT, ошибки |
+| [catalog.md](catalog.md) | Содержимое справочников эмулятора: домен, группа, источник, офферы |
+| [emulator-openapi.json](emulator-openapi.json) | Что **реализовано** в эмуляторе. Снимок `GET https://keitaro-for-tests.etolegko.com/openapi.json` (2026-11-27) |
+| [keitaro-official-openapi.json](keitaro-official-openapi.json) | Официальная спецификация Keitaro Admin API v1, полная (87 путей, 263 КБ). Снимок `https://admin-api.docs.keitaro.io/openapi.json` (2026-11-27). Большой файл: искать в нём через `jq`/`grep`, целиком не читать |
 
 ## Главное
 
-- База: `https://keitaro-for-tests.etolegko.com/admin_api/v1`
-- Авторизация: заголовок `Api-Key: <ключ>`. Без него ответ `401 {"error":"Unauthorized"}`.
-- Схемы тел запросов в OpenAPI свободные (`additionalProperties: true`). Точные поля нужно проверить живыми запросами и записать в [payloads.md](payloads.md).
-- Справочники (офферы, группы, домены, источники) **только для чтения**: POST/PUT/DELETE на них возвращают «Catalog Is Read Only». Создаём только кампании и потоки.
-- **Эмулятор журналирует все API-вызовы** (`GET /admin/requests`). Кандидат видит свои вызовы, проверяющий — все. Поведение клиента должно быть аккуратным: без лишних запросов и мусора.
+- База: `https://keitaro-for-tests.etolegko.com/admin_api/v1`. Авторизация — заголовок `Api-Key`, ключ лежит в `.env` (`KEITARO_API_KEY`). Без ключа API отвечает `401 {"error":"Unauthorized"}`.
+- Ссылка «Документация» в админке эмулятора ведёт на официальную документацию Keitaro: https://admin-api.docs.keitaro.io/. Эмулятор реализует только её часть: кампании, потоки и справочники для чтения. Отчётов, лендингов и прочего в эмуляторе нет.
+- Справочники (офферы, группы, домены, источники) **только для чтения**.
+- **Эмулятор журналирует все API-вызовы** (`GET /admin/requests`), проверяющий видит журнал. Клиент должен быть аккуратным: без лишних запросов и мусорных кампаний.

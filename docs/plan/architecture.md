@@ -39,24 +39,37 @@ README.md
 
 Keitaro остаётся источником правды. Локально храним то, что нужно обёртке:
 
-| Таблица | Назначение |
+Логика черновика и публикации описана в [features.md](features.md#2-редактор-по-видео).
+
+| Таблица | Ключевые поля |
 |---|---|
-| `settings` | Значения по умолчанию: `domain_id`, `group_id`, `traffic_source_id`, URL редиректа (`https://google.com`) |
-| `offers_cache` | `id`, `name`, `synced_at` — кэш для автокомплита, чтобы не дёргать `/offers` на каждый символ |
-| `created_campaigns` | Что создали через обёртку: `keitaro_campaign_id`, `name`, `geo`, `offer_id`, ID потоков, `created_at` |
-| `operation_log` | Журнал действий редактора: кампания, поток, действие (add/remove), оффер, доли до и после, время |
+| `settings` | `domain_id`, `group_id`, `traffic_source_id`, `redirect_url` (`https://google.com`) |
+| `offers` | Кэш каталога: `id` (Keitaro), `name`, `country[]`, `state`, `synced_at` |
+| `campaigns` | `id` (Keitaro), `name`, `alias`, `url`, `created_via_wrapper`, `geo[]`, `fetched_at` |
+| `streams` | `id` (Keitaro), `campaign_id`, `name`, `position`, `has_offers`, `last_pushed_at` |
+| `stream_offers` | `stream_id`, `offer_id` (unique вместе); черновик: `status` (`active`/`removed`), `share`, `pinned`; опубликовано: `published_status` (`active`/`removed`/`none`), `published_share`; `keitaro_binding_id` |
+| `operation_log` | Журнал: `stream_id`, `action` (add/remove/bring_back/pin/unpin/push/cancel/fetch), `payload` JSON, `created_at` |
+
+«Жёлтый» поток не хранится отдельным полем: он вычисляется сравнением черновика с опубликованным слоем в `stream_offers`.
 
 ## API бэкенда
 
 | Метод | Путь | Назначение |
 |---|---|---|
-| GET | `/api/catalog/offers?q=` | Поиск по кэшу офферов (синхронизация по TTL или кнопке) |
-| GET | `/api/catalog/{domains,groups,traffic_sources}` | Справочники для настроек |
-| GET/PUT | `/api/settings` | Домен, группа и источник по умолчанию |
+| GET | `/api/offers?q=` | Автокомплит по кэшу (кэш обновляется из `GET /offers` по TTL или по кнопке) |
+| GET | `/api/catalog` | Домены, группы, источники для настроек |
+| GET/PUT | `/api/settings` | Значения по умолчанию для создаватора |
 | POST | `/api/campaigns` | Создаватор: `{name, geo: ["AU"], offer_id}` |
-| GET | `/api/campaigns` | Список кампаний из Keitaro |
-| GET | `/api/campaigns/{id}` | Кампания + потоки + офферы с долями |
-| POST | `/api/streams/{id}/offers` | Добавить оффер `{offer_id}` → пересчёт долей → PUT в Keitaro |
-| DELETE | `/api/streams/{id}/offers/{offer_id}` | Удалить оффер → пересчёт долей → PUT в Keitaro |
+| GET | `/api/campaigns` | Список кампаний (Keitaro + отметка, есть ли локально) |
+| GET | `/api/campaigns/{id}` | Кампания и потоки из нашей БД (черновик и признак «жёлтый») |
+| POST | `/api/campaigns/{id}/fetch` | Fetch Streams — синхронизация с Keitaro |
+| POST | `/api/streams/{id}/offers` | Add offer `{offer_id}` |
+| POST | `/api/streams/{id}/offers/{offer_id}/remove` | Remove |
+| POST | `/api/streams/{id}/offers/{offer_id}/restore` | Bring back |
+| POST | `/api/streams/{id}/offers/{offer_id}/pin` · `/unpin` | Закрепить или открепить долю |
+| POST | `/api/streams/{id}/push` | Опубликовать в Keitaro |
+| POST | `/api/streams/{id}/cancel` | Откатить черновик |
+
+Все изменяющие эндпоинты редактора возвращают обновлённый поток целиком, и фронт просто перерисовывает его.
 
 Ключ Keitaro живёт только на бэкенде. Фронт с Keitaro напрямую не общается.
