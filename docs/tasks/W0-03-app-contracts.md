@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | review |
+| Статус | in_progress |
 | Волна | 0 (после W0-02) |
 | Сложность | L (исполнитель Sonnet или оркестратор; ревью gpt-6.2-sol) |
 | Требования PRD | контракт для всех |
@@ -86,6 +86,20 @@ backend/tests/test_app_contracts.py
 - [x] 5. `main.py` со всеми хуками.
 - [x] 6. `scripts/gen_types.sh`, `make types`, `schema.d.ts`, джоба CI `types` (`make types && git diff --exit-code frontend/src/api/schema.d.ts`).
 - [x] 7. Тесты, `verify`.
+
+- [ ] 8. **Доработка по ревью оркестратора (Codex sol)** — привести сигнатуры к **точному** списку, по которому работают карточки-потребители (имена, аргументы, типы результата; dataclass/модели — в соответствующих модулях):
+  - `catalog`: `async refresh_offers() -> OffersStatus`, `async ensure_offers_fresh() -> None`, `warmup_in_background(app) -> None`, `async search_offers(q: str, limit: int, exclude_stream_id: int | None) -> list[OfferItem]`, `async offers_status() -> OffersStatus`, `async catalog_with_defaults() -> CatalogResponse` (W2-01);
+  - `sync`: `async fetch(campaign_id: int) -> FetchResult(notices)`, `async apply_remote_streams(session, campaign, raw_streams: list[RawStream], *, created_via_wrapper: bool = False) -> ApplyResult(notices, resend_push_ids)`, `async open_campaign(campaign_id: int) -> None`, `async list_campaigns(refresh: Literal["auto","force"]) -> CampaignList` (W2-03);
+  - `editor`: `add_offer(stream_id, offer_id)`, `remove_offer(stream_id, offer_id)`, `restore_offer(stream_id, offer_id)`, `pin(stream_id, offer_id)`, `unpin(stream_id, offer_id)`, `normalize(stream_id)`, `cancel(stream_id)` — все `async -> EditorResult(stream_id, notices)`; `async list_events(stream_id, cursor: int | None, limit: int) -> EventsPage` (W2-04);
+  - `creator`: `async create_campaign(input: CreateCampaignIn) -> CampaignCreated` (W3-02); имя входной модели API — `CreateCampaignIn`;
+  - `system`: `record_error(...)` (как в контракте), `async status() -> SystemStatus`, `async list_errors(source, request_id, cursor, limit) -> ErrorsPage`, `async purge_old_errors() -> int`, `start_retention_task(app) -> None` (W2-06);
+  - `client_logs`: `async ingest(entries, client_ip: str) -> int`, `class RateLimiter(limit=60, window_seconds=60)` с `allow(ip) -> bool` (W2-07);
+  - `views`: `async campaign_view(session, campaign_id) -> CampaignView`, `async stream_view(session, stream_id) -> StreamView` (W2-02);
+  - `publisher`: `async push(stream_id, confirm_empty: bool) -> PushResult`, `async confirm(push_id, *, session=None)`, `async finish(push_id, status, code, *, session=None, offer_id=None, flag_stream=None, mark_stream_deleted=False)`, `async mark_ambiguous(push_id)`; `recovery`: `recover`, `recheck`, `resend`, `resolve_from_list` (как в контракте).
+  - **Тест сигнатур** сверяет `str(inspect.signature(fn))` (с аннотациями, значениями по умолчанию, keyword-only) с ожидаемыми строками для всех функций списка — не только имена.
+  - `main.py`: каждая фоновая задача регистрируется в списке отмены **сразу** после запуска; тест: `start_retention_task` бросает → прогрев отменён, клиент и БД закрыты.
+  - `ClientLogEntry.count` — обязательное поле (логгер всегда его шлёт); `503 /health/ready` отдаёт `ReadyResponse` (это осознанное исключение из общего формата ошибок; оркестратор отразит его в `03-backend-api.md`).
+  - Перегенерировать `schema.d.ts`.
 
 ## Тесты
 
