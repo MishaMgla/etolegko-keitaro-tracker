@@ -1,4 +1,4 @@
-"""Итоговый вывод логов: stdout, файл и логи stdlib (OBS-1, OBS-4, OBS-10)."""
+"""Итоговый вывод логов: stdout, файл, логи stdlib и отсутствие секретов (OBS-1, OBS-4, OBS-10)."""
 
 import json
 import logging
@@ -219,6 +219,54 @@ def test_unwritable_log_file_does_not_break_the_app(
     captured = capsys.readouterr()
     assert "still_alive" in captured.out
     assert "Не удалось записать лог" in captured.err
+
+
+def _log_secret_everywhere(secret: str) -> None:
+    """Секрет в сообщении исключения, в полях события и в записях stdlib — вместе с трейсбеками."""
+
+    def fail() -> None:
+        # Значение приходит аргументом: в строках исходного кода из трейсбека его нет.
+        raise RuntimeError(f"Keitaro rejected key {secret}")
+
+    try:
+        fail()
+    except RuntimeError as error:
+        get_logger().exception("structlog_failure", detail=f"key={secret}", error=error)
+        logging.getLogger("uvicorn.error").exception("stdlib failure %s", secret)
+    get_logger().info("url", url=f"http://keitaro.test/offers?api_key={secret}")
+
+
+@pytest.mark.parametrize("log_format", ["console", "json"])
+def test_secret_not_in_stdout_traceback(
+    log_format: str, settings: Settings, capsys: pytest.CaptureFixture[str]
+) -> None:
+    configure_logging(settings.model_copy(update={"log_format": log_format}))
+    secret = settings.keitaro_api_key.get_secret_value()
+
+    _log_secret_everywhere(secret)
+
+    captured = capsys.readouterr()
+    assert secret not in captured.out + captured.err
+    assert "api_key" not in captured.out
+    # Трейсбек на месте у обеих записей, вырезано только значение.
+    assert captured.out.count("Traceback (most recent call last)") >= 2
+    assert "RuntimeError: Keitaro rejected key ***" in captured.out
+
+
+def test_secret_not_in_file(file_settings: Settings) -> None:
+    configure_logging(file_settings)
+    secret = file_settings.keitaro_api_key.get_secret_value()
+
+    _log_secret_everywhere(secret)
+
+    text = (file_settings.log_dir / "app.log").read_text(encoding="utf-8")
+    assert secret not in text
+    assert "api_key" not in text
+    failures = _file_records(file_settings)[:2]
+    assert [record["event"] for record in failures] == ["structlog_failure", "stdlib failure ***"]
+    for record in failures:
+        assert record["exception"].startswith("Traceback (most recent call last)")
+        assert record["exception"].endswith("RuntimeError: Keitaro rejected key ***")
 
 
 def _own_handlers() -> list[logging.Handler]:
