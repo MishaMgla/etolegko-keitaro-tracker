@@ -3,14 +3,14 @@
 from typing import Literal
 
 from app.api.deps import CampaignId, api_router, error_responses, stub
-from app.api.schemas import CampaignListResponse, CampaignView, FetchResponse
+from app.api.schemas import CampaignList, CampaignView, FetchResponse
 
 router = api_router(tags=["campaigns"])
 
 
-@router.get("/api/campaigns", response_model=CampaignListResponse, responses=error_responses(422))
+@router.get("/api/campaigns", response_model=CampaignList, responses=error_responses(422))
 @stub
-async def list_campaigns(refresh: Literal["auto", "force"] = "auto") -> CampaignListResponse:
+async def list_campaigns(refresh: Literal["auto", "force"] = "auto") -> CampaignList:
     """Список кампаний. Ошибка Keitaro при обновлении — 200 с кэшем и `stale: true`."""
     raise NotImplementedError
 

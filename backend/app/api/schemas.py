@@ -18,18 +18,18 @@ __all__ = [
     "BindingStatus",
     "BaseBindingStatus",
     "CampaignListItem",
-    "CampaignListResponse",
+    "CampaignList",
     "CampaignView",
     "CatalogDefaults",
     "CatalogItem",
     "CatalogResponse",
     "ClientLogEntry",
     "ClientLogsRequest",
-    "CreateCampaignRequest",
-    "CreateCampaignResponse",
+    "CreateCampaignIn",
+    "CampaignCreated",
     "ErrorCounts",
     "ErrorEventItem",
-    "ErrorEventsPage",
+    "ErrorsPage",
     "ErrorField",
     "ErrorResponse",
     "ErrorSource",
@@ -43,18 +43,18 @@ __all__ = [
     "OfferRowChanged",
     "OfferSearchResponse",
     "OffersRefreshResponse",
-    "OffersStatusResponse",
+    "OffersStatus",
     "PushRequest",
     "ReadyResponse",
     "StreamEventItem",
     "StreamEventKind",
     "StreamEventScope",
-    "StreamEventsPage",
+    "EventsPage",
     "StreamMutationResult",
     "StreamOfferRequest",
     "StreamPushState",
     "StreamView",
-    "SystemStatusResponse",
+    "SystemStatus",
 ]
 
 BindingStatus = Literal["active", "removed", "disabled"]
@@ -182,7 +182,7 @@ class StreamEventItem(BaseModel):
     created_at: datetime
 
 
-class StreamEventsPage(BaseModel):
+class EventsPage(BaseModel):
     items: list[StreamEventItem]
     next_cursor: int | None
 
@@ -201,7 +201,7 @@ class OfferSearchResponse(BaseModel):
     synced_at: datetime | None
 
 
-class OffersStatusResponse(BaseModel):
+class OffersStatus(BaseModel):
     count: int
     synced_at: datetime | None
     last_error: str | None
@@ -235,7 +235,7 @@ class CatalogResponse(BaseModel):
 # --- Кампании ---
 
 
-class CreateCampaignRequest(BaseModel):
+class CreateCampaignIn(BaseModel):
     """Предметные проверки (пустое имя, коды стран, оффер из каталога) делает `services.creator`."""
 
     name: str
@@ -246,7 +246,7 @@ class CreateCampaignRequest(BaseModel):
     traffic_source_id: int | None = None
 
 
-class CreateCampaignResponse(BaseModel):
+class CampaignCreated(BaseModel):
     campaign: CampaignView
     url: str
 
@@ -261,7 +261,7 @@ class CampaignListItem(BaseModel):
     deleted_in_keitaro: bool
 
 
-class CampaignListResponse(BaseModel):
+class CampaignList(BaseModel):
     items: list[CampaignListItem]
     listed_at: datetime | None
     stale: bool
@@ -293,7 +293,7 @@ class ErrorCounts(BaseModel):
     frontend: int
 
 
-class SystemStatusResponse(BaseModel):
+class SystemStatus(BaseModel):
     version: str
     profile: Profile
     keitaro_base_url: str
@@ -317,7 +317,7 @@ class ErrorEventItem(BaseModel):
     created_at: datetime
 
 
-class ErrorEventsPage(BaseModel):
+class ErrorsPage(BaseModel):
     items: list[ErrorEventItem]
     next_cursor: int | None
 
@@ -332,7 +332,7 @@ class ClientLogEntry(BaseModel):
     user_agent: str
     request_id: str | None = None
     context: dict[str, Any] | None = None
-    count: int = Field(default=1, ge=1)
+    count: int = Field(ge=1)
 
 
 class ClientLogsRequest(BaseModel):

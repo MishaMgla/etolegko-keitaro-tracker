@@ -475,6 +475,23 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** CampaignCreated */
+        CampaignCreated: {
+            campaign: components["schemas"]["CampaignView"];
+            /** Url */
+            url: string;
+        };
+        /** CampaignList */
+        CampaignList: {
+            /** Items */
+            items: components["schemas"]["CampaignListItem"][];
+            /** Listed At */
+            listed_at: string | null;
+            /** Stale */
+            stale: boolean;
+            /** Stale Reason */
+            stale_reason?: string | null;
+        };
         /** CampaignListItem */
         CampaignListItem: {
             /** Id */
@@ -491,17 +508,6 @@ export interface components {
             synced: boolean;
             /** Deleted In Keitaro */
             deleted_in_keitaro: boolean;
-        };
-        /** CampaignListResponse */
-        CampaignListResponse: {
-            /** Items */
-            items: components["schemas"]["CampaignListItem"][];
-            /** Listed At */
-            listed_at: string | null;
-            /** Stale */
-            stale: boolean;
-            /** Stale Reason */
-            stale_reason?: string | null;
         };
         /** CampaignView */
         CampaignView: {
@@ -574,11 +580,8 @@ export interface components {
             context?: {
                 [key: string]: unknown;
             } | null;
-            /**
-             * Count
-             * @default 1
-             */
-            count?: number;
+            /** Count */
+            count: number;
         };
         /** ClientLogsRequest */
         ClientLogsRequest: {
@@ -586,10 +589,10 @@ export interface components {
             entries: components["schemas"]["ClientLogEntry"][];
         };
         /**
-         * CreateCampaignRequest
+         * CreateCampaignIn
          * @description Предметные проверки (пустое имя, коды стран, оффер из каталога) делает `services.creator`.
          */
-        CreateCampaignRequest: {
+        CreateCampaignIn: {
             /** Name */
             name: string;
             /** Geo */
@@ -602,12 +605,6 @@ export interface components {
             group_id?: number | null;
             /** Traffic Source Id */
             traffic_source_id?: number | null;
-        };
-        /** CreateCampaignResponse */
-        CreateCampaignResponse: {
-            campaign: components["schemas"]["CampaignView"];
-            /** Url */
-            url: string;
         };
         /** ErrorCounts */
         ErrorCounts: {
@@ -649,13 +646,6 @@ export interface components {
              */
             created_at: string;
         };
-        /** ErrorEventsPage */
-        ErrorEventsPage: {
-            /** Items */
-            items: components["schemas"]["ErrorEventItem"][];
-            /** Next Cursor */
-            next_cursor: number | null;
-        };
         /** ErrorField */
         ErrorField: {
             /** Field */
@@ -680,6 +670,20 @@ export interface components {
             context: {
                 [key: string]: unknown;
             };
+        };
+        /** ErrorsPage */
+        ErrorsPage: {
+            /** Items */
+            items: components["schemas"]["ErrorEventItem"][];
+            /** Next Cursor */
+            next_cursor: number | null;
+        };
+        /** EventsPage */
+        EventsPage: {
+            /** Items */
+            items: components["schemas"]["StreamEventItem"][];
+            /** Next Cursor */
+            next_cursor: number | null;
         };
         /** FetchResponse */
         FetchResponse: {
@@ -802,8 +806,8 @@ export interface components {
              */
             synced_at: string;
         };
-        /** OffersStatusResponse */
-        OffersStatusResponse: {
+        /** OffersStatus */
+        OffersStatus: {
             /** Count */
             count: number;
             /** Synced At */
@@ -872,13 +876,6 @@ export interface components {
              */
             created_at: string;
         };
-        /** StreamEventsPage */
-        StreamEventsPage: {
-            /** Items */
-            items: components["schemas"]["StreamEventItem"][];
-            /** Next Cursor */
-            next_cursor: number | null;
-        };
         /** StreamMutationResult */
         StreamMutationResult: {
             stream: components["schemas"]["StreamView"];
@@ -941,8 +938,8 @@ export interface components {
             /** Offers */
             offers: components["schemas"]["OfferRow"][];
         };
-        /** SystemStatusResponse */
-        SystemStatusResponse: {
+        /** SystemStatus */
+        SystemStatus: {
             /** Version */
             version: string;
             /**
@@ -1088,7 +1085,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OffersStatusResponse"];
+                    "application/json": components["schemas"]["OffersStatus"];
                 };
             };
         };
@@ -1177,7 +1174,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CampaignListResponse"];
+                    "application/json": components["schemas"]["CampaignList"];
                 };
             };
             /** @description Ошибка валидации */
@@ -1200,7 +1197,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateCampaignRequest"];
+                "application/json": components["schemas"]["CreateCampaignIn"];
             };
         };
         responses: {
@@ -1210,7 +1207,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CreateCampaignResponse"];
+                    "application/json": components["schemas"]["CampaignCreated"];
                 };
             };
             /** @description Запрещённый Origin */
@@ -1939,7 +1936,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StreamEventsPage"];
+                    "application/json": components["schemas"]["EventsPage"];
                 };
             };
             /** @description Не найдено */
@@ -1977,7 +1974,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SystemStatusResponse"];
+                    "application/json": components["schemas"]["SystemStatus"];
                 };
             };
         };
@@ -2002,7 +1999,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorEventsPage"];
+                    "application/json": components["schemas"]["ErrorsPage"];
                 };
             };
             /** @description Ошибка валидации */

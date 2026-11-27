@@ -3,7 +3,6 @@
 Middleware и роутеры подключаются при сборке (после старта их добавить нельзя), ресурсы — в lifespan.
 """
 
-import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -15,6 +14,7 @@ from app.api import campaigns, catalog, client_logs, creator, health, streams, s
 from app.config import Settings, get_settings, override_settings
 from app.keitaro import client as keitaro_client
 from app.keitaro import provider as keitaro_provider
+from app.services import background
 from app.services import catalog as catalog_service
 from app.services import system as system_service
 
@@ -43,7 +43,6 @@ def _settings_for_build() -> Settings:
 
 @asynccontextmanager
 async def _resources(app: FastAPI, settings: Settings) -> AsyncIterator[None]:
-    tasks: list[asyncio.Task[None]] = []
     client: keitaro_client.KeitaroClient | None = None
     try:
         await db.init_db(settings)
@@ -56,15 +55,14 @@ async def _resources(app: FastAPI, settings: Settings) -> AsyncIterator[None]:
         )
         app.state.keitaro = client
         keitaro_provider.set_client(client)
-        for task in (catalog_service.warmup_in_background(), system_service.start_retention_task(app)):
-            if task is not None:
-                tasks.append(task)
+        # Каждый хук сам регистрирует свою задачу сразу после запуска (`background.register`),
+        # поэтому сбой следующего хука не оставляет уже запущенные задачи работать.
+        catalog_service.warmup_in_background(app)
+        system_service.start_retention_task(app)
         yield
     finally:
         # Сначала задачи: они пользуются клиентом и базой.
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await background.cancel_all(app)
         keitaro_provider.set_client(None)
         try:
             if client is not None:

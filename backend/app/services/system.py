@@ -1,12 +1,11 @@
 """Состояние системы и журнал ошибок (`docs/implementation/07-observability.md`)."""
 
-import asyncio
 from collections.abc import Mapping
 from typing import Any
 
 from fastapi import FastAPI
 
-from app.api.schemas import ErrorEventsPage, ErrorSource, ReadyResponse, SystemStatusResponse
+from app.api.schemas import ErrorSource, ErrorsPage, SystemStatus
 
 
 async def record_error(
@@ -24,18 +23,13 @@ async def record_error(
     raise NotImplementedError
 
 
-async def readiness() -> ReadyResponse:
-    """Доступность БД и ревизия миграций; Keitaro не вызывается."""
-    raise NotImplementedError
-
-
-async def status() -> SystemStatusResponse:
+async def status() -> SystemStatus:
     raise NotImplementedError
 
 
 async def list_errors(
     source: ErrorSource | None, request_id: str | None, cursor: int | None, limit: int
-) -> ErrorEventsPage:
+) -> ErrorsPage:
     raise NotImplementedError
 
 
@@ -44,6 +38,9 @@ async def purge_old_errors() -> int:
     raise NotImplementedError
 
 
-def start_retention_task(app: FastAPI) -> asyncio.Task[None] | None:
-    """Хук lifespan: периодическая очистка. Возвращённую задачу приложение отменяет при остановке."""
-    return None
+def start_retention_task(app: FastAPI) -> None:
+    """Хук lifespan: периодическая очистка.
+
+    Запущенную задачу сразу регистрирует через `services.background.register` — приложение отменит её
+    при остановке.
+    """

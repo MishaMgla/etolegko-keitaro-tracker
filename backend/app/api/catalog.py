@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import Query
 
 from app.api.deps import api_router, error_responses, stub
-from app.api.schemas import CatalogResponse, OfferSearchResponse, OffersRefreshResponse, OffersStatusResponse
+from app.api.schemas import CatalogResponse, OfferSearchResponse, OffersRefreshResponse, OffersStatus
 
 router = api_router(tags=["catalog"])
 
@@ -21,9 +21,9 @@ async def search_offers(
     raise NotImplementedError
 
 
-@router.get("/api/offers/status", response_model=OffersStatusResponse)
+@router.get("/api/offers/status", response_model=OffersStatus)
 @stub
-async def offers_status() -> OffersStatusResponse:
+async def offers_status() -> OffersStatus:
     """Состояние кэша офферов."""
     raise NotImplementedError
 

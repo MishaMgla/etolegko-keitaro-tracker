@@ -49,6 +49,11 @@ class RawStream:
     stream_id: int
     schema: str
     offers: list[dict[str, Any]]  # как пришли: возможны дубли, неизвестные state
+    # Метаданные для строки `streams` (`sync.apply_remote_streams`); чистым функциям не нужны.
+    name: str = ""
+    position: int = 0
+    type: str = ""
+    state: str = ""
 
 
 def parse_remote(raw: RawStream) -> tuple[list[RemoteOffer], list[str]]:

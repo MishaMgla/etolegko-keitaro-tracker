@@ -56,7 +56,15 @@ class KStream(_KModel):
     offers: list[dict[str, Any]]
 
     def to_raw(self) -> RawStream:
-        return RawStream(stream_id=self.id, schema=self.schema_, offers=self.offers)
+        return RawStream(
+            stream_id=self.id,
+            schema=self.schema_,
+            offers=self.offers,
+            name=self.name,
+            position=self.position,
+            type=self.type,
+            state=self.state,
+        )
 
 
 class KOffer(_KModel):

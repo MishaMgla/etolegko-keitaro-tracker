@@ -32,7 +32,7 @@ async def confirm(push_id: int, *, session: AsyncSession | None = None) -> PushR
 async def finish(
     push_id: int,
     status: Literal["failed", "conflict"],
-    code: str | None = None,
+    code: str | None,
     *,
     session: AsyncSession | None = None,
     offer_id: int | None = None,
@@ -40,4 +40,9 @@ async def finish(
     mark_stream_deleted: bool = False,
 ) -> None:
     """Закрыть публикацию без подтверждения. Ошибку для клиента поднимает вызывающий."""
+    raise NotImplementedError
+
+
+async def mark_ambiguous(push_id: int) -> None:
+    """Отметить, что исход PUT неизвестен: `ambiguous_at = clock.now()`."""
     raise NotImplementedError

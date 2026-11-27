@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import Query
 
 from app.api.deps import OfferId, StreamId, api_router, error_responses, stub
-from app.api.schemas import PushRequest, StreamEventsPage, StreamMutationResult, StreamOfferRequest
+from app.api.schemas import EventsPage, PushRequest, StreamMutationResult, StreamOfferRequest
 
 router = api_router(tags=["streams"])
 
@@ -93,12 +93,12 @@ async def recheck_push(stream_id: StreamId) -> StreamMutationResult:
     raise NotImplementedError
 
 
-@router.get("/api/streams/{id}/events", response_model=StreamEventsPage, responses=error_responses(404, 422))
+@router.get("/api/streams/{id}/events", response_model=EventsPage, responses=error_responses(404, 422))
 @stub
 async def list_stream_events(
     stream_id: StreamId,
     cursor: int | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
-) -> StreamEventsPage:
+) -> EventsPage:
     """История изменений потока, новые сначала."""
     raise NotImplementedError

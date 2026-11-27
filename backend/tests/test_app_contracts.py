@@ -22,7 +22,7 @@ from alembic import command
 from app import db, metrics, observability, sentry
 from app import logging as app_logging
 from app.api.deps import STUB_ENDPOINTS
-from app.api.schemas import ErrorResponse
+from app.api.schemas import ClientLogEntry, ErrorResponse
 from app.config import Settings, clear_settings_cache, get_settings, override_settings
 from app.keitaro import client as keitaro_client
 from app.keitaro import errors as keitaro_errors
@@ -38,6 +38,7 @@ from app.keitaro.schemas import (
 )
 from app.main import create_app
 from app.queries import get_meta
+from app.services import background as background_registry
 from app.services import catalog, system
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -90,11 +91,11 @@ async def test_app_starts_with_all_hooks(monkeypatch: pytest.MonkeyPatch, tmp_pa
         monkeypatch.setattr(module, name, fake)
 
     def background(module: Any, name: str) -> None:
-        def start(*_args: Any) -> asyncio.Task[None]:
+        def start(app: FastAPI) -> None:
             calls.append(name)
             task = asyncio.create_task(asyncio.sleep(3600))
+            background_registry.register(app, task)
             tasks.append(task)
-            return task
 
         monkeypatch.setattr(module, name, start)
 
@@ -149,6 +150,50 @@ async def test_app_starts_with_all_hooks(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert calls == ["client.aclose", "dispose_db"]
     assert len(tasks) == 2
     assert all(task.cancelled() for task in tasks)
+    with pytest.raises(RuntimeError):
+        provider.get_client()
+
+
+async def test_failed_startup_hook_releases_started_resources(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`start_retention_task` бросает: прогрев отменён, клиент и БД закрыты."""
+    calls: list[str] = []
+    tasks: list[asyncio.Task[None]] = []
+
+    def resource(name: str) -> None:
+        async def fake(*_args: Any) -> None:
+            calls.append(name)
+
+        monkeypatch.setattr(db, name, fake)
+
+    def warmup(app: FastAPI) -> None:
+        task = asyncio.create_task(asyncio.sleep(3600))
+        background_registry.register(app, task)
+        tasks.append(task)
+
+    def failing_retention(_app: FastAPI) -> None:
+        raise RuntimeError("retention failed")
+
+    class CountingClient(keitaro_client.KeitaroClient):
+        async def aclose(self) -> None:
+            calls.append("client.aclose")
+            await super().aclose()
+
+    for name in ("init_db", "check_meta", "dispose_db"):
+        resource(name)
+    monkeypatch.setattr(catalog, "warmup_in_background", warmup)
+    monkeypatch.setattr(system, "start_retention_task", failing_retention)
+    monkeypatch.setattr(keitaro_client, "KeitaroClient", CountingClient)
+    app = create_app(_settings(tmp_path))
+
+    with pytest.raises(RuntimeError, match="retention failed"):
+        async with LifespanManager(app):
+            pass
+
+    assert calls == ["init_db", "check_meta", "client.aclose", "dispose_db"]
+    assert len(tasks) == 1
+    assert tasks[0].cancelled()
     with pytest.raises(RuntimeError):
         provider.get_client()
 
@@ -329,8 +374,16 @@ SIGNATURES: list[tuple[str, str, str, bool]] = [
     ("app.services.editor", "normalize", "stream_id", True),
     ("app.services.editor", "cancel", "stream_id", True),
     ("app.services.sync", "fetch", "campaign_id", True),
-    ("app.services.sync", "apply_remote_streams", "session campaign_id streams", True),
+    (
+        "app.services.sync",
+        "apply_remote_streams",
+        "session campaign raw_streams created_via_wrapper",
+        True,
+    ),
+    ("app.services.sync", "open_campaign", "campaign_id", True),
     ("app.services.sync", "list_campaigns", "refresh", True),
+    ("app.services.editor", "list_events", "stream_id cursor limit", True),
+    ("app.services.publisher", "mark_ambiguous", "push_id", True),
     ("app.services.publisher", "push", "stream_id confirm_empty", True),
     ("app.services.publisher", "confirm", "push_id session", True),
     (
@@ -343,16 +396,15 @@ SIGNATURES: list[tuple[str, str, str, bool]] = [
     ("app.services.recovery", "recheck", "stream_id", True),
     ("app.services.recovery", "resolve_from_list", "session stream raw push", True),
     ("app.services.recovery", "resend", "push_id", True),
-    ("app.services.creator", "validate", "data", True),
-    ("app.services.creator", "create", "data", True),
+    ("app.services.creator", "create_campaign", "input", True),
     ("app.services.views", "stream_view", "session stream_id", True),
     ("app.services.views", "campaign_view", "session campaign_id", True),
     ("app.services.catalog", "refresh_offers", "", True),
     ("app.services.catalog", "search_offers", "q limit exclude_stream_id", True),
     ("app.services.catalog", "offers_status", "", True),
-    ("app.services.catalog", "get_catalog", "", True),
-    ("app.services.catalog", "defaults", "", True),
-    ("app.services.catalog", "warmup_in_background", "", False),
+    ("app.services.catalog", "catalog_with_defaults", "", True),
+    ("app.services.catalog", "ensure_offers_fresh", "", True),
+    ("app.services.catalog", "warmup_in_background", "app", False),
     ("app.services.catalog", "clear_cache", "", False),
     (
         "app.services.system",
@@ -360,7 +412,6 @@ SIGNATURES: list[tuple[str, str, str, bool]] = [
         "source level message stack request_id path user_agent context count",
         True,
     ),
-    ("app.services.system", "readiness", "", True),
     ("app.services.system", "status", "", True),
     ("app.services.system", "list_errors", "source request_id cursor limit", True),
     ("app.services.system", "purge_old_errors", "", True),
@@ -406,11 +457,12 @@ DATACLASSES: list[tuple[str, str, str]] = [
         "MergeResult",
         "bindings base_changed external_changes needs_recompute duplicates",
     ),
-    ("app.services.merge", "RawStream", "stream_id schema offers"),
+    ("app.services.merge", "RawStream", "stream_id schema offers name position type state"),
     ("app.services.snapshot", "Snapshot", "offers removed pins pin_only"),
     ("app.services.editor", "EditorResult", "stream_id notices"),
     ("app.services.publisher", "PushResult", "stream_id status notices"),
     ("app.services.sync", "ApplyResult", "notices resend_push_ids"),
+    ("app.services.sync", "FetchResult", "notices"),
 ]
 
 
@@ -433,6 +485,103 @@ def test_dataclasses_exist(module: str, name: str, fields: str) -> None:
 
     assert list(cls.__dataclass_fields__) == fields.split()
     assert cls.__dataclass_params__.frozen
+
+
+# Точные сигнатуры (аннотации, значения по умолчанию, keyword-only), по которым работают задачи
+# следующих волн.
+_API = "app.api.schemas"
+_SESSION = "sqlalchemy.ext.asyncio.session.AsyncSession"
+EXACT_SIGNATURES: dict[str, str] = {
+    # W2-01
+    "catalog.refresh_offers": f"() -> {_API}.OffersStatus",
+    "catalog.ensure_offers_fresh": "() -> None",
+    "catalog.warmup_in_background": "(app: fastapi.applications.FastAPI) -> None",
+    "catalog.search_offers": (
+        f"(q: str, limit: int, exclude_stream_id: int | None) -> list[{_API}.OfferItem]"
+    ),
+    "catalog.offers_status": f"() -> {_API}.OffersStatus",
+    "catalog.catalog_with_defaults": f"() -> {_API}.CatalogResponse",
+    # W2-03
+    "sync.fetch": "(campaign_id: int) -> app.services.sync.FetchResult",
+    "sync.apply_remote_streams": (
+        f"(session: {_SESSION}, campaign: app.keitaro.schemas.KCampaign | app.models.Campaign, "
+        "raw_streams: list[app.services.merge.RawStream], *, created_via_wrapper: bool = False) "
+        "-> app.services.sync.ApplyResult"
+    ),
+    "sync.open_campaign": "(campaign_id: int) -> None",
+    "sync.list_campaigns": f"(refresh: Literal['auto', 'force']) -> {_API}.CampaignList",
+    # W2-04
+    **{
+        f"editor.{name}": "(stream_id: int, offer_id: int) -> app.services.editor.EditorResult"
+        for name in ("add_offer", "remove_offer", "restore_offer", "pin", "unpin")
+    },
+    "editor.normalize": "(stream_id: int) -> app.services.editor.EditorResult",
+    "editor.cancel": "(stream_id: int) -> app.services.editor.EditorResult",
+    "editor.list_events": f"(stream_id: int, cursor: int | None, limit: int) -> {_API}.EventsPage",
+    # W3-02
+    "creator.create_campaign": f"(input: {_API}.CreateCampaignIn) -> {_API}.CampaignCreated",
+    # W2-06
+    "system.record_error": (
+        "(source: Literal['backend', 'frontend'], level: str, message: str, *, "
+        "stack: str | None = None, request_id: str | None = None, path: str | None = None, "
+        "user_agent: str | None = None, context: collections.abc.Mapping[str, typing.Any] | None = None, "
+        "count: int = 1) -> None"
+    ),
+    "system.status": f"() -> {_API}.SystemStatus",
+    "system.list_errors": (
+        "(source: Optional[Literal['backend', 'frontend']], request_id: str | None, "
+        f"cursor: int | None, limit: int) -> {_API}.ErrorsPage"
+    ),
+    "system.purge_old_errors": "() -> int",
+    "system.start_retention_task": "(app: fastapi.applications.FastAPI) -> None",
+    # W2-07
+    "client_logs.ingest": (
+        f"(entries: collections.abc.Sequence[{_API}.ClientLogEntry], client_ip: str) -> int"
+    ),
+    "client_logs.RateLimiter": "(limit: int = 60, window_seconds: int = 60) -> None",
+    "client_logs.RateLimiter.allow": "(self, ip: str) -> bool",
+    # W2-02
+    "views.campaign_view": f"(session: {_SESSION}, campaign_id: int) -> {_API}.CampaignView",
+    "views.stream_view": f"(session: {_SESSION}, stream_id: int) -> {_API}.StreamView",
+    # W2-05, W3-01
+    "publisher.push": "(stream_id: int, confirm_empty: bool) -> app.services.publisher.PushResult",
+    "publisher.confirm": (
+        f"(push_id: int, *, session: {_SESSION} | None = None) -> app.services.publisher.PushResult"
+    ),
+    "publisher.finish": (
+        "(push_id: int, status: Literal['failed', 'conflict'], code: str | None, *, "
+        f"session: {_SESSION} | None = None, offer_id: int | None = None, "
+        "flag_stream: collections.abc.Sequence[str] | None = None, "
+        "mark_stream_deleted: bool = False) -> None"
+    ),
+    "publisher.mark_ambiguous": "(push_id: int) -> None",
+    "recovery.recover": "(push_id: int) -> app.services.publisher.PushResult",
+    "recovery.recheck": "(stream_id: int) -> app.services.publisher.PushResult",
+    "recovery.resend": "(push_id: int) -> app.services.publisher.PushResult",
+    "recovery.resolve_from_list": (
+        f"(session: {_SESSION}, stream: app.models.Stream, raw: app.services.merge.RawStream, "
+        "push: app.models.StreamPush) "
+        "-> Literal['confirmed', 'failed', 'conflict', 'settling', 'resend']"
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(EXACT_SIGNATURES))
+def test_exact_signatures(name: str) -> None:
+    module, *parts = name.split(".")
+    target: Any = importlib.import_module(f"app.services.{module}")
+    for part in parts:
+        target = getattr(target, part)
+
+    assert str(inspect.signature(target)) == EXACT_SIGNATURES[name]
+
+
+def test_client_log_entry_requires_count() -> None:
+    entry = {"level": "error", "message": "m", "url": "http://localhost/", "user_agent": "ua"}
+
+    with pytest.raises(ValidationError, match="count"):
+        ClientLogEntry.model_validate(entry)
+    assert ClientLogEntry.model_validate(entry | {"count": 3}).count == 3
 
 
 def test_keitaro_client_constructor_and_lock_singleton() -> None:
@@ -480,6 +629,12 @@ def test_keitaro_schemas_parse_fixtures(name: str) -> None:
         if isinstance(model, KStream):
             raw = model.to_raw()
             assert (raw.stream_id, raw.schema, raw.offers) == (item["id"], item["schema"], item["offers"])
+            assert (raw.name, raw.position, raw.type, raw.state) == (
+                item["name"],
+                item["position"],
+                item["type"],
+                item["state"],
+            )
             assert [f.payload for f in model.filters] == [f["payload"] for f in item["filters"]]
         if isinstance(model, KOffer):
             assert model.countries == item["country"]
