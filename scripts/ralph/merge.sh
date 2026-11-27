@@ -35,6 +35,7 @@ for id in "${ids[@]}"; do
   echo "== merge $id ($sha)"; git merge --no-ff -q "$sha" -m "merge: $id [$id]"
 done
 
+if make -n setup >/dev/null 2>&1; then echo "== подготовка окружения (make setup)"; make setup >/dev/null; fi
 echo "== барьер: verify всех слитых задач на объединённом снимке"
 for id in "${ids[@]}"; do
   cmds="$(python3 -I "$TM" verify "$(card_of "$id")" --rev "$BASE")" || { echo "$id: нет verify" >&2; exit 66; }
