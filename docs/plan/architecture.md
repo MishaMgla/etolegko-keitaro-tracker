@@ -48,7 +48,6 @@ frontend/
   src/lib/logger.ts          # отправка ошибок фронта на бэкенд
   src/**/*.test.tsx          # vitest
 e2e/                         # Playwright
-monitoring/                  # prometheus.yml, дашборд Grafana (профиль monitoring)
 docs/
 docker-compose.yml
 .env.example

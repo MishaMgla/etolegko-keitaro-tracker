@@ -61,7 +61,7 @@
 - `campaign_create_total{result=ok|rolled_back|rollback_failed}`;
 - `frontend_errors_total`.
 
-В docker-compose Docker сам проверяет `/health` (healthcheck). `/metrics` готов к подключению внешнего Prometheus; поднимать ли Prometheus и Grafana в compose — решение OBS-12 в PRD.
+В docker-compose Docker сам проверяет `/health` (healthcheck). Prometheus и Grafana в compose **не поднимаем** (решение пользователя: для одного пользователя это оверхед). `/metrics` позволяет подключить их позже без изменений кода.
 
 ## Страница «Система» во фронте
 
