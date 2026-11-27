@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 0 (после W0-04) |
 | Сложность | M |
 | Требования PRD | OBS-2 (фронт), NFR-10 |
@@ -49,7 +49,7 @@ frontend/components.json
 
 ## План
 
-- [ ] 1. `npx shadcn add` для компонентов из `06-frontend.md`.
+- [x] 1. `npx shadcn add` для компонентов из `06-frontend.md`.
 - [ ] 2. Маршруты, `Layout` (навигация, индикатор профиля из `useSystemStatus`, `<Toaster />`, `<ErrorBoundary>` вокруг `<Outlet />`), заглушки страниц, заглушки `logger.ts`/`sentry.ts`/`ErrorBoundary.tsx` и их вызовы в точках сборки.
 - [ ] 3. `api/` — клиент, ошибки, query client, типы, все хуки.
 - [ ] 4. `lib/` — request-id, countries, format (даты, доли «33 → 25»).
@@ -88,4 +88,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+- итерация 1: пункт 1 — компоненты shadcn (`form` взят из стиля new-york-v4, в radix-nova он пуст; добавлен `collapsible` для создаватора); дальше пункт 2.
