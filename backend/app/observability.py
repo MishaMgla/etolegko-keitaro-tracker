@@ -4,6 +4,7 @@
 и 500 добавляет W1-03.
 """
 
+import time
 import uuid
 
 import structlog
@@ -15,8 +16,11 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.api.schemas import ErrorField, ErrorResponse
 from app.config import Settings
 from app.errors import DomainError
+from app.logging import get_logger
 
 REQUEST_ID_HEADER = "X-Request-ID"
+
+_logger = get_logger(__name__)
 
 
 def get_request_id() -> str | None:
@@ -35,7 +39,11 @@ def _accept_request_id(raw: str | None) -> str:
 
 
 class RequestContextMiddleware:
-    """Чистый ASGI: берёт или создаёт `X-Request-ID`, кладёт в контекст логов и возвращает в ответе."""
+    """Чистый ASGI: контекст запроса и access-лог.
+
+    Берёт или создаёт `X-Request-ID`, кладёт его в контекст логов, возвращает в ответе и пишет событие
+    `http_request` (для 5xx — уровня ERROR).
+    """
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -44,16 +52,36 @@ class RequestContextMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        started_at = time.perf_counter()
         request_id = _accept_request_id(Headers(scope=scope).get(REQUEST_ID_HEADER))
         scope.setdefault("state", {})["request_id"] = request_id
+        status: int | None = None
 
         async def send_with_request_id(message: Message) -> None:
+            nonlocal status
             if message["type"] == "http.response.start":
+                status = message["status"]
                 MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
             await send(message)
 
         with structlog.contextvars.bound_contextvars(request_id=request_id):
-            await self.app(scope, receive, send_with_request_id)
+            try:
+                await self.app(scope, receive, send_with_request_id)
+            finally:
+                # Ответ так и не начат — клиент получит 500 от сервера.
+                _log_request(scope, status or 500, time.perf_counter() - started_at)
+
+
+def _log_request(scope: Scope, status: int, duration_seconds: float) -> None:
+    log = _logger.error if status >= 500 else _logger.info
+    log(
+        "http_request",
+        method=scope["method"],
+        # `path` в ASGI не содержит query-строку: в ней могут оказаться секреты.
+        path=scope["path"],
+        status=status,
+        duration_ms=round(duration_seconds * 1000, 2),
+    )
 
 
 async def _handle_domain_error(request: Request, error: Exception) -> JSONResponse:
