@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 1 |
 | Сложность | M |
 | Требования PRD | NFR-2, NFR-9, NFR-11 |
@@ -48,7 +48,7 @@ README.md
 
 ## План
 
-- [ ] 1. `backend/Dockerfile` (uv, многоэтапная сборка, пользователь `app`).
+- [x] 1. `backend/Dockerfile` (uv, многоэтапная сборка, пользователь `app`).
 - [ ] 2. `frontend/Dockerfile` (npm ci → vite build → nginx), `nginx.conf`.
 - [ ] 3. `docker-compose.yml`, `docker-compose.e2e.yml`.
 - [ ] 4. `scripts/check_compose.sh`: `docker compose config -q` для обоих вариантов, если Docker есть; иначе — пропуск с сообщением.
