@@ -59,7 +59,7 @@ Makefile
 
 ## Тесты
 
-- `backend/tests/api/test_testing_api.py`: без `E2E_MODE` путь отсутствует (404); с ним — reset очищает таблицы и кэши (после reset кампаний 0, `offers` пуст до прогрева).
+- `backend/tests/api/test_testing_api.py`: без `E2E_MODE` путь отсутствует (404); с ним — reset очищает таблицы и кэши: после 204 кампаний 0, событий и публикаций 0, а `offers` содержит каталог fake (наполнен синхронно), `meta.offers_synced_at` свежий.
 - `e2e/tests/smoke.spec.ts` — см. план.
 
 ## verify

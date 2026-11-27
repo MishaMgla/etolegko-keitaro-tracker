@@ -41,7 +41,7 @@ backend/Dockerfile
 
 ## Тесты
 
-`tests/integration/test_backup.py`: приложение запущено (lifespan), в БД — черновик (Add), архивная строка, pin и `pending` публикация; во время открытой `read_session` выполняется backup → поднять второй экземпляр приложения на копии в другом `DATA_DIR` → `stream_view` возвращает те же строки, pin, `push.outcome_unknown=True`.
+`tests/integration/test_backup.py`: приложение запущено (lifespan), в БД — черновик (Add), архивная строка, pin и `pending` публикация; во время открытой `read_session` выполняется backup → **отдельный процесс** (`subprocess.run([sys.executable, "-c", …])`) поднимает приложение на копии в другом `DATA_DIR` и печатает JSON `GET /api/campaigns/{id}` через ASGI-клиент → те же строки, pin, `push.outcome_unknown=true`.
 
 ## verify
 

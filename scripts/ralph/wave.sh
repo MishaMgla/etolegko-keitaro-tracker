@@ -54,8 +54,13 @@ run_one() {
       if [[ "$(git -C "$wt" branch --show-current)" != "task/$id" ]] || ! git -C "$wt" merge-base --is-ancestor "$BASE" HEAD \
          || [[ -n "$(git -C "$wt" status --porcelain)" ]]; then r=worktree_error; rc=5; fi
     else
-      git -C "$ROOT" worktree add -q -b "task/$id" "$wt" "$BASE" && (cd "$wt" && make setup >"$RUN_DIR/$id.setup.log" 2>&1) || { r=setup_error; rc=5; }
+      git -C "$ROOT" worktree add -q -b "task/$id" "$wt" "$BASE" || { r=worktree_error; rc=5; }
     fi
+    # Подготовка окружения: только если в базе уже есть цель setup (у W0-01 её ещё нет); маркер — чтобы повтор не пропустил упавший setup.
+    if [[ -z "${r:-}" && ! -f "$wt/.ralph/setup.ok" ]] && (cd "$wt" && make -n setup >/dev/null 2>&1); then
+      if (cd "$wt" && make setup >"$RUN_DIR/$id.setup.log" 2>&1); then mkdir -p "$wt/.ralph" && : >"$wt/.ralph/setup.ok"; else r=setup_error; rc=5; fi
+    fi
+    rm -f "$wt/.ralph/logs/$id/result.json"   # не подхватить итог прошлого запуска
     if [[ -z "${r:-}" ]]; then
       (cd "$wt" && scripts/ralph/ralph.sh "$f" --base "$BASE" --engine "$ENGINE" --model "$MODEL" --max-iter "$MAX_ITER") >"$RUN_DIR/$id.out" 2>&1 || rc=$?
       cp "$wt/.ralph/logs/$id/result.json" "$RUN_DIR/$id.json" 2>/dev/null || true

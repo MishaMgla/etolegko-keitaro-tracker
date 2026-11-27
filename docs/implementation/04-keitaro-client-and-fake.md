@@ -2,7 +2,7 @@
 
 ## KeitaroClient (`app/keitaro/client.py`)
 
-Тонкая обёртка над `httpx.AsyncClient`. Один экземпляр на процесс (создаётся в lifespan, закрывается при остановке).
+Тонкая обёртка над `httpx.AsyncClient`. Один экземпляр на процесс (создаётся в lifespan, закрывается при остановке). Конструктор принимает `transport: httpx.AsyncBaseTransport | None` — точку инъекции для тестов (ASGI-fake, клиентские сбои).
 
 ```python
 class KeitaroClient:

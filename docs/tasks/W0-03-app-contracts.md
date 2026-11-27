@@ -57,7 +57,7 @@ backend/tests/test_app_contracts.py
 - **при сборке приложения** (middleware и роутеры нельзя добавлять из lifespan): `logging.configure_logging`, `sentry.init_sentry`, `observability.install` (middleware и обработчики ошибок), `metrics.install`, подключение всех роутеров; при `E2E_MODE` — роутер `testing`;
 - **в lifespan** (ресурсы): `db.init_db` + `db.check_meta`, создание `KeitaroClient` (в `app.state.keitaro`), `catalog.warmup_in_background`, `system.start_retention_task`; при остановке — отмена задач, закрытие клиента, `db.dispose_db`.
 
-Все эти функции существуют в своих модулях. `logging.configure_logging`, `logging.get_logger` и `logging.sanitize` — **рабочий минимум** (structlog в stdout, console/json, маскирование по ключам), чтобы задачи волны 1 не зависели от W1-02; полную реализацию (санитайзер по значению, файл, трейсбеки) делает W1-02. Остальные — заглушки, которые ничего не делают и не падают.
+Все эти функции существуют в своих модулях. `logging.configure_logging`, `logging.get_logger` и `logging.sanitize` — **рабочий минимум** (structlog в stdout, console/json, маскирование по ключам), чтобы задачи волны 1 не зависели от W1-02; полную реализацию (санитайзер по значению, файл, трейсбеки) делает W1-02. `observability.install` — тоже **рабочий минимум**: ASGI-middleware request_id (генерация/проверка, заголовок ответа) и обработчик `DomainError` → `ErrorResponse`; полную реализацию (access-лог, Origin, валидация, 500) делает W1-03. Остальные — заглушки, которые ничего не делают и не падают.
 
 **Роутеры** — по файлу на группу, все пути и методы из `03-backend-api.md`, `response_model`, `responses` с кодами ошибок; заглушка помечается декоратором `@stub` из `app/api/deps.py` (регистрирует путь в `STUB_ENDPOINTS` и отвечает 501 `code="not_implemented"`). Реализуя эндпоинт, задача просто убирает декоратор — постоянный тест проверяет 501 только для зарегистрированных заглушек и не требует правок.
 
@@ -72,6 +72,8 @@ backend/tests/test_app_contracts.py
 - `recovery.resend(push_id)`, `ResolveOutcome = Literal["confirmed","failed","conflict","settling","resend"]`; `sync.apply_remote_streams(...) -> ApplyResult(notices, resend_push_ids)`;
 - `keitaro.schemas.KStream` с сырыми `offers: list[dict]` и `to_raw() -> RawStream`; наблюдатель клиента `on_call(method, path_template, status, duration_ms, error)`;
 - `metrics.install(app)`, `metrics.observe_keitaro_call(...)`, `metrics.inc_push(result)`, `metrics.inc_create(result)`, `metrics.inc_frontend_errors(n)`.
+
+**Клиент Keitaro** — конструктор `KeitaroClient(base_url, api_key, timeout, *, transport: httpx.AsyncBaseTransport | None = None, on_call=None)`: `transport` — точка инъекции для тестов (ASGI-fake и `FaultInjectingTransport`), `create_app` берёт его из `app.state.keitaro_transport`, если тест его задал.
 
 **Генерация типов** — `scripts/gen_types.sh`: импортирует `create_app` (без запуска сервера), выгружает `app.openapi()` в JSON, запускает `npx openapi-typescript` с фиксированной версией из `frontend/package.json` → `frontend/src/api/schema.d.ts`.
 
@@ -88,7 +90,7 @@ backend/tests/test_app_contracts.py
 ## Тесты
 
 `backend/tests/test_app_contracts.py`:
-- `test_app_starts_with_all_hooks` — lifespan вызывает каждый хук ровно один раз (подмена `monkeypatch` и счётчики), `/health` → 200.
+- `test_app_starts_with_all_hooks` — `create_app()` вызывает хуки сборки (`configure_logging`, `init_sentry`, `observability.install`, `metrics.install`) ровно один раз, lifespan — хуки ресурсов (`init_db`, `check_meta`, клиент, `warmup_in_background`, `start_retention_task`) ровно один раз (подмена `monkeypatch` и счётчики); `/health` → 200.
 - `test_openapi_has_all_endpoints` — каждый путь и метод из таблиц `03-backend-api.md` (список в тесте) есть в `app.openapi()`.
 - `test_stub_endpoints_return_501` — параметризовано по `STUB_ENDPOINTS` (на момент W0 — все, кроме `/health`) с разрешённым `Origin`: 501, тело по `ErrorResponse`, `code == "not_implemented"`. Тест остаётся зелёным по мере реализации эндпоинтов.
 - `test_middleware_installed_at_build` — `create_app()` без lifespan уже содержит middleware request_id (ответ на `/health` имеет `X-Request-ID`).

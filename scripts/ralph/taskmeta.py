@@ -112,13 +112,13 @@ def matches(path: str, globs: list[str]) -> bool:
 
 def changed_files(base: str) -> list[str]:
     """Все изменения ветки: коммиты от базы, индекс, рабочее дерево, неотслеживаемые; переименования — оба пути."""
-    out = set()
-    for args in (["git", "diff", "--no-renames", "--name-only", f"{base}...HEAD"],
-                 ["git", "diff", "--no-renames", "--name-only", "--cached"],
-                 ["git", "diff", "--no-renames", "--name-only"],
-                 ["git", "ls-files", "--others", "--exclude-standard"]):
-        res = subprocess.run(args, capture_output=True, text=True, check=True)
-        out |= {line for line in res.stdout.splitlines() if line}
+    out: set[str] = set()
+    for args in (["git", "diff", "-z", "--no-renames", "--name-only", f"{base}...HEAD"],
+                 ["git", "diff", "-z", "--no-renames", "--name-only", "--cached"],
+                 ["git", "diff", "-z", "--no-renames", "--name-only"],
+                 ["git", "ls-files", "-z", "--others", "--exclude-standard"]):
+        res = subprocess.run(args, capture_output=True, check=True)  # -z: имена без экранирования (кириллица)
+        out |= {p for p in res.stdout.decode("utf-8").split("\0") if p}
     return sorted(out)
 
 
@@ -133,9 +133,9 @@ def cmd_check_diff(path: str, base: str) -> None:
 def cmd_check_range(path: str, base: str, tip: str) -> None:
     """Для слияния: изменения base...tip лежат во «Владеет» карточки из base (плюс сама карточка)."""
     globs = owned_globs(path, base)
-    res = subprocess.run(["git", "diff", "--no-renames", "--name-only", f"{base}...{tip}"],
-                         capture_output=True, text=True, check=True)
-    bad = [f for f in res.stdout.splitlines() if f and f != path and not matches(f, globs)]
+    res = subprocess.run(["git", "diff", "-z", "--no-renames", "--name-only", f"{base}...{tip}"],
+                         capture_output=True, check=True)
+    bad = [f for f in res.stdout.decode("utf-8").split("\0") if f and f != path and not matches(f, globs)]
     if bad:
         print("\n".join(bad))
         sys.exit(1)
@@ -151,8 +151,8 @@ def cmd_verify_orchestrator(path: str, rev: str | None) -> None:
 
 def cmd_status(path: str, rev: str | None = None) -> None:
     m = STATUS_RE.search(read_task(path, rev))
-    if not m:
-        die("Строка статуса не найдена", 5)
+    if not m or m.group(1) not in STATUSES:
+        die(f"Нет допустимого статуса в карточке (есть: {m.group(1) if m else 'ничего'})", 5)
     print(m.group(1))
 
 

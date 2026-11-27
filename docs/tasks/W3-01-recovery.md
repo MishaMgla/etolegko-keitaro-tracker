@@ -47,7 +47,7 @@ backend/tests/integration/test_recovery_crash.py
 ## Тесты
 
 `tests/integration/test_recovery.py` (fake in-process через `FaultInjectingTransport` из W0-04 — клиентские сбои без реального ожидания, `clock` для settle; `forwarded_count` считает реальные PUT):
-- `timeout_before` → Push → recheck до settle → 409 `push_settling` с `retry_after_seconds`; `clock.advance(31)` → recheck → повтор того же снимка, `put_count=2`, `confirmed`, в fake — снимок;
+- `timeout_before` → Push → recheck до settle → 409 `push_settling` с `retry_after_seconds`; `clock.advance(31)` → recheck → повтор того же снимка: `stream_pushes.put_count=2` (попытки клиента), `forwarded_count(PUT)=1` (дошёл до fake один), `confirmed`, в fake — снимок;
 - `delayed_apply` → `release_delayed()` до истечения settle (запоздавший PUT применился) → `clock.advance(31)` → recheck → K == снимок → `confirmed` без повтора (`forwarded_count(PUT) == 1`);
 - `timeout_after_apply` → recover сразу видит K == снимок → `confirmed`;
 - `status_500_after_apply` → `confirmed`;

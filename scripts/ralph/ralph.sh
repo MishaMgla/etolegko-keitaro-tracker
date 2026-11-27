@@ -61,11 +61,9 @@ run_engine() {  # $1 prompt, $2 raw log, $3 final message file → код вых
   return "$rc"
 }
 
-commit_owned() {  # проверка границ ДО коммита; коммитятся только разрешённые пути и карточка
-  git reset -q   # ничего постороннего в индексе
+commit_owned() {  # проверка границ ДО коммита (индекс + дерево + неотслеживаемые); если всё в «Владеет» — коммит всего
   local v; if ! v="$(tm check-diff "$TASK_FILE" "$BASE")"; then printf '%s' "$v"; return 1; fi
-  local specs=("$TASK_FILE"); for g in "${OWNED[@]}"; do [[ "$g" == !* ]] || specs+=(":(glob)$g"); done
-  git add -A -- "${specs[@]}"
+  git add -A
   git diff --cached --quiet || git commit -qm "$1 [$TASK_ID]"
 }
 

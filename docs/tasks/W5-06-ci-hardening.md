@@ -41,7 +41,7 @@ Makefile
 
 ## Тесты
 
-Проверка — сам прогон: `make coverage` и `make perf` локально проходят.
+Проверка — `make coverage` в `verify`; `make perf` — у оркестратора после слияния волны (perf-тесты пишет W5-05).
 
 ## verify
 

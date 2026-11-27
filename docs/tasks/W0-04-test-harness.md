@@ -46,7 +46,7 @@ backend/tests/**/__init__.py
 - `clock` — управляемые часы: `clock.now`, `clock.advance(seconds)`, `clock.set(dt)`; подключены через `app.clock.set_clock`.
 - `keitaro_mock` — `respx`-роутер на `KEITARO_BASE_URL` с `assert_all_mocked=True` (незамоканный запрос → ошибка теста), `assert_all_called=False`; свойство `calls` (список метод+путь).
 - `app` / `client` — `create_app(settings)` с lifespan (`asgi-lifespan`), `httpx.AsyncClient(ASGITransport)` с заголовком `Origin: http://localhost:8080`.
-- `fake_keitaro_app` — `fake_keitaro.app.create_app(control_enabled=True)`; `fake_transport` — `FaultInjectingTransport(httpx.ASGITransport(app=fake_keitaro_app))`; хелпер `use_fake_keitaro(app, transport)` направляет `KeitaroClient` в fake через транспорт, без сети. До реализации W1-05 тесты, которым нужен fake, помечаются `pytest.mark.needs_fake`.
+- `fake_keitaro_app` — `fake_keitaro.app.create_app(control_enabled=True)`; `fake_transport` — `FaultInjectingTransport(httpx.ASGITransport(app=fake_keitaro_app))`; хелпер `use_fake_keitaro(app, transport)` кладёт транспорт в `app.state.keitaro_transport` до lifespan — `KeitaroClient` идёт в fake без сети. До реализации W1-05 тесты, которым нужен fake, помечаются `pytest.mark.needs_fake`.
 - **`FaultInjectingTransport`** (в `helpers.py`) — сбои на стороне клиента, детерминированно и без реального ожидания (ASGI-транспорт не умеет настоящие таймауты): `add(method, path_glob, mode, times=1)`, режимы: `connect_error` (запрос не передаётся, `httpx.ConnectError`), `timeout_before` (не передаётся, `httpx.ReadTimeout`), `timeout_after_apply` (передаётся в fake, затем `ReadTimeout`), `close_after_apply` (передаётся, затем `RemoteProtocolError`), `delayed_apply` (не передаётся сразу, `ReadTimeout`; запрос откладывается и применяется вызовом `release_delayed()` из теста — «позднее применение» под управлением теста и `clock`); `forwarded_count(method, path_glob)` — для подсчёта реальных PUT.
 
 `factories.py` (async, принимают сессию; возвращают ORM-объекты; все поля по умолчанию валидны):
@@ -80,7 +80,7 @@ backend/tests/**/__init__.py
 - `test_db_fixture_migrated` — все таблицы существуют.
 - `test_clock_controls_now` — `clock.advance(30)` → `app.clock.now()` сдвинулось на 30 с.
 - `test_keitaro_mock_strict` — незамоканный запрос клиентом → тест получает ошибку respx; замоканный — проходит, `calls` содержит его.
-- `test_client_has_origin` — POST на заглушку → 501 (не 403).
+- `test_client_has_origin` — POST от фикстуры `client` на любой изменяющий путь → статус ≠ 403 (Origin передаётся).
 - `test_factories_defaults_valid` — каждая фабрика создаёт строку без нарушений CHECK; `make_stream_with_offers([34,33,33])` → три привязки, `sort_order` 0,1,2.
 - `test_fake_transport_reachable` — запрос через `fake_transport` к `/__fake__/ping` (из W0-01) → 200.
 - `test_fault_transport_modes` — на эхо-ASGI-приложении: `timeout_before` не доходит до приложения; `timeout_after_apply` доходит и бросает `ReadTimeout`; `delayed_apply` доходит только после `release_delayed()`; `times` ограничивает срабатывания; `forwarded_count` считает.

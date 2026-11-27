@@ -34,7 +34,7 @@ backend/tests/integration/test_sync_recovery.py
 
 ## План
 
-- [ ] 1. В `apply_remote_streams`: для потока с `pending` — если settle не истёк → пропуск + notice; иначе `recovery.resolve_from_list(...)`; поток исчез или стал не `landings` → `finish(failed, stream_deleted|stream_invalid)`.
+- [ ] 1. В `apply_remote_streams`: для потока с `pending` — если settle не истёк → пропуск + notice; иначе `recovery.resolve_from_list(...)`; поток исчез → `finish(failed, stream_deleted, session=…)`; стал не `landings` → `finish(conflict, session=…)` + `readonly_reason=invalid_remote_state` (как в `recover`).
 - [ ] 2. `apply_remote_streams` возвращает `ApplyResult.resend_push_ids`; в `fetch` после закрытия транзакции — `recovery.resend(push_id)` для каждого (под той же блокировкой) и при успехе — повторное слияние этого потока.
 - [ ] 3. Тесты, `verify`.
 

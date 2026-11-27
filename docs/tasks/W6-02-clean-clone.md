@@ -42,7 +42,9 @@
 ## verify
 
 ```bash verify
-tmp="$(mktemp -d)" && git clone -q "$(git rev-parse --show-toplevel)" "$tmp/c" && cd "$tmp/c" && cp .env.example .env && sed -i 's/^KEITARO_PROFILE=.*/KEITARO_PROFILE=fake/; s/^KEITARO_API_KEY=.*/KEITARO_API_KEY=fake-local-key/' .env && docker compose --profile fake up -d --build --wait && curl -fsS "http://127.0.0.1:${APP_PORT:-8080}/health/ready" && docker compose --profile fake down -v
+tmp="$(mktemp -d)"; trap '(cd "$tmp/c" 2>/dev/null && docker compose --profile fake down -v >/dev/null 2>&1); rm -rf "$tmp"' EXIT
+git clone -q "$(git rev-parse --show-toplevel)" "$tmp/c"
+(cd "$tmp/c" && cp .env.example .env && sed -i 's/^KEITARO_PROFILE=.*/KEITARO_PROFILE=fake/; s/^KEITARO_API_KEY=.*/KEITARO_API_KEY=fake-local-key/' .env && docker compose --profile fake up -d --build --wait && curl -fsS "http://127.0.0.1:${APP_PORT:-8080}/health/ready")
 ```
 
 ## Критерии приёмки

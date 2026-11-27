@@ -16,7 +16,7 @@
 | W0-01 | Каркас, все зависимости, инструменты, черновой README | M | манифесты и lock-файлы всех пакетов, конфиги линтеров, `Makefile`, `.github/workflows/ci.yml`, `.env.example`, `.gitignore`, `README.md` (черновик), `e2e/playwright.config.ts` | NFR-1, NFR-3, NFR-8, SUB-2 (черновик) |
 | W0-02 | Данные: конфиг, часы, модели, миграция, запросы, ошибки | L | `backend/app/{config,clock,db,db_types,models,errors,queries,countries}.py`, `backend/alembic/**`, `backend/alembic.ini` | контракт |
 | W0-03 | Приложение и сервисы: схемы API, роутеры-заглушки, точка сборки, сигнатуры | L | `backend/app/api/**`, `backend/app/main.py`, `backend/app/keitaro/**`, `backend/app/services/**`, `backend/app/{locks,logging,observability,metrics,sentry}.py`, `scripts/gen_types.sh`, `frontend/src/api/schema.d.ts` | контракт |
-| W0-04 | Тестовый стенд бэкенда | M | `backend/tests/{conftest,factories,keitaro_mock,helpers}.py`, `backend/tests/test_contracts.py`, `backend/tests/test_harness.py`, `backend/tests/fixtures/keitaro/**` | NFR-3 |
+| W0-04 | Тестовый стенд бэкенда | M | `backend/tests/{conftest,factories,keitaro_mock,helpers}.py`, `backend/tests/test_harness.py`, `backend/tests/fixtures/keitaro/**` | NFR-3 |
 | W0-05 | Каркас фронта и тестовый стенд | M | `frontend/src/{main,App,routes}.tsx`, `frontend/src/components/{Layout,CopyButton}.tsx`, `frontend/src/components/ui/**`, `frontend/src/api/{client,errors,query-client,types}.ts`, `frontend/src/api/hooks/**`, `frontend/src/lib/{request-id,countries,format,logger,sentry}.ts` (logger/sentry — заглушки), `frontend/src/components/ErrorBoundary.tsx` (заглушка), заглушки страниц, `frontend/src/test/**`, `frontend/vite.config.ts` | OBS-2 (фронт), NFR-10 |
 
 ## Волна 1 — ядро (параллельно)

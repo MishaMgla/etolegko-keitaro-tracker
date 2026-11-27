@@ -133,7 +133,9 @@ async def fetch(campaign_id):
                     if within_settle(pending): notice «Публикация проверяется»; continue   # поток не сливаем
                     resolve_from(raw, pending)                   # правила recover; повтор того же снимка — отдельным PUT после транзакции
             for pending у потоков, которых нет в ответе или ставших не landings:
-                finish(pending, "failed", "stream_deleted" | "stream_invalid"); поток readonly; событий push нет
+                поток пропал → finish(pending, "failed", "stream_deleted", session=s), deleted_in_keitaro;
+                стал не landings → finish(pending, "conflict", session=s, flag_stream=["not_landings"]) → readonly_reason=invalid_remote_state;
+                событий push нет (то же правило, что в recover)
                 result = merge.merge(local, raw, names)
                 применить; при needs_recompute → shares.recompute
                 if result.base_changed → событие external_change (shares_before/after базы)

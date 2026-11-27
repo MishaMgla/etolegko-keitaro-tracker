@@ -41,13 +41,13 @@ backend/tests/api/test_push_api.py
 
 `tests/api/test_push_api.py` (fake in-process):
 - успех → 200, поток белый, `editor_push_total{result="ok"}` вырос;
-- конфликт (поток изменён в fake напрямую) → 409 `push_conflict`, `result="conflict"`;
+- конфликт (поток изменён в fake напрямую) → 409 `push_conflict`, метрика `result="conflict"`;
 - пустой без `confirm_empty` → 422 `empty_push_not_confirmed`; с ним → 200;
 - сумма 90 → 422 `invalid_share_sum`;
 - дубли / удалённый поток → 409 `stream_readonly`;
 - 406 (fake `status_406_offer`) → 409 `offer_rejected` с `context.offer_id`; следующий GET карточки содержит `last_push_error.offer_id`;
-- `timeout_before` → 409 `push_settling` с `retry_after_seconds`; recheck до settle → 409 `push_settling`; после `clock.advance` → 200, `result="recovered"`;
-- GET в recover недоступен → 409 `push_outcome_unknown`, `result="outcome_unknown"`;
+- `timeout_before` → 409 `push_settling` с `retry_after_seconds`; recheck до settle → 409 `push_settling`; после `clock.advance` → 200, поток белый, метрика `editor_push_total{result="recovered"}` выросла (в HTTP-ответе отдельного поля нет — `StreamMutationResult` не меняется);
+- GET в recover недоступен → 409 `push_outcome_unknown`, метрика `result="outcome_unknown"`;
 - recheck без `pending` → 409 `nothing_to_recheck`;
 - POST без Origin → 403.
 - во время Push (ответ PUT задержан барьером через `FaultInjectingTransport`/событие) `POST .../offers` того же потока → 409 `push_in_progress`, другого потока → 200; ни одного `database is locked`.
