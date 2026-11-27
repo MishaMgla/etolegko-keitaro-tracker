@@ -18,9 +18,11 @@
   - `disabled` оффер отправлен без изменений;
   - пустой поток: без `confirm_empty` → 422, с ним → PUT `offers: []` (ED-14);
   - параллельный Push того же потока → 409; Add/Cancel во время Push → 409;
+  - **Ошибки до PUT:** GET 401/5xx/таймаут → `failed`, 502, черновик цел, правки снова доступны; GET 404 → поток удалён, только чтение; дубли/не `landings` в сыром GET → `failed` + 422 (в том числе когда множества совпали бы).
   - **ED-10, шесть веток:** таймаут до применения (fake `timeout_before`) → recover → `failed`; таймаут после применения (`timeout_after_apply`) → recover → `confirmed`; 500 после применения → `confirmed`; 406 → `failed` + `offer_id`; упавший `confirm` (инъекция ошибки SQLite) → следующий Push подтверждает без PUT; GET в recover тоже упал → `outcome_unknown`, правки заблокированы, recheck после снятия сбоя → `confirmed`;
   - **рестарт:** запись `pending` в БД, новый экземпляр приложения (пустой `in_flight_pushes`) → `StreamView.push.outcome_unknown = true` → recheck подтверждает;
-  - Fetch при `pending` push: слияние этого потока пропускается, notice; после recheck Fetch работает;
+  - Fetch при брошенной `pending`: разрешает её по полученному списку (K == снимок → `confirmed`; K == база → `failed`; иначе `conflict`), затем сливает; Fetch во время выполняющегося Push → 409;
+  - **транзакции:** ответ Keitaro задержан на 2 с во время Push → Add в другом потоке успешен, в том же — 409 `push_in_progress`, ни одного `database is locked`;
   - ровно одно событие `push` на публикацию, в том числе после восстановления (ED-17).
 
 ## T4.3 Удалённые сущности и дубли (ED-15, ED-16)

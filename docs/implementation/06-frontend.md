@@ -20,7 +20,7 @@ button, input, label, form, command, popover, badge, table, card, dialog, alert,
 
 - `CreateCampaignPage` — react-hook-form + zod: `name` (trim, min 1), `geo` (min 1), `offer` (обязателен), `domain_id/group_id/traffic_source_id` (в `Collapsible` «Дополнительно», значения по умолчанию из `GET /api/catalog`).
 - `GeoMultiSelect` — Command + Popover, список стран ISO 3166-1 alpha-2 со статическими названиями (`lib/countries.ts`), выбранные как Badge с крестиком; ввод «au» находит Австралию по коду и названию.
-- `OfferCombobox` — Command + Popover; запросы `GET /api/offers?q=` с debounce 250 мс; показывает `ID · название · страны`; поддерживает `excludeStreamId`.
+- `OfferCombobox` — Command + Popover; запросы `GET /api/offers?q=` с debounce 250 мс; показывает `ID · название · страны`; поддерживает `excludeStreamId`. Под списком — время синхронизации каталога и кнопка «Обновить каталог» (`POST /api/offers/refresh`, CAT-1).
 - Кнопка «Создать» блокируется на время мутации (`isPending`); ошибки 422 раскладываются по полям из `errors[]`; 502 — Alert с `detail`, кодом запроса и, если есть, `context.campaign_id` + `rolled_back`.
 - Успех: карточка с URL (CopyButton) и кнопкой «Открыть в редакторе».
 
@@ -35,6 +35,7 @@ button, input, label, form, command, popover, badge, table, card, dialog, alert,
 - `PushBar` — Push открывает `AlertDialog` подтверждения, если активных офферов 0 (`confirm_empty`); во время мутации — спиннер, все кнопки потока заблокированы.
 - `HistorySheet` — Sheet с лентой `GET /api/streams/{id}/events` (бесконечная прокрутка), разделение «Черновик» / «Опубликовано».
 - Каждая мутация возвращает `StreamMutationResult`: хук обновляет кэш запроса кампании (`setQueryData` для потока) и показывает `notices` через toast (warning — жёлтый).
+- **После ошибки мутации** (409/422/502) хук инвалидирует `["campaign", id]`: карточка перечитывается из нашей БД (без вызова Keitaro) и показывает актуальные `push`, `last_push_error`, `readonly_reason`.
 
 ## Состояние (TanStack Query)
 
@@ -47,7 +48,7 @@ button, input, label, form, command, popover, badge, table, card, dialog, alert,
 | `["events", streamId]` | `GET /api/streams/{id}/events` | infinite |
 | `["system"]` | `GET /api/system/status` | `refetchInterval: 30s` только на странице «Система» |
 
-Глобально: `refetchOnWindowFocus: false`, `retry: 0` для мутаций, `retry: 1` для запросов только при сетевой ошибке. Это часть OBS-6: фокус вкладки и F5 загруженной карточки не вызывают Keitaro (карточка читается из нашей БД).
+Глобально: `refetchOnWindowFocus: false`, `retry: 0` для мутаций, `retry: 1` для запросов только при сетевой ошибке. Это часть OBS-6: фокус вкладки и F5 загруженной карточки не вызывают Keitaro (карточка читается из нашей БД). `Layout` и `CampaignPage` **не** монтируют запросы `["campaigns"]` и `["catalog"]` — они живут только на своих страницах; индикатор профиля берёт данные из `/api/system/status` (без Keitaro). E2E-проверка на просроченных TTL: F5 карточки → `/__fake__/calls` без новых записей.
 
 ## API-клиент (`src/api/client.ts`)
 

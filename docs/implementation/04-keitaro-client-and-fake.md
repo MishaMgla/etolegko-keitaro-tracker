@@ -22,7 +22,7 @@ class KeitaroClient:
 
 - Заголовки: `Api-Key`, `X-Request-ID` (прокидывается из контекста), `Accept: application/json`.
 - Таймаут: `httpx.Timeout(KEITARO_TIMEOUT_SECONDS, connect=5)`.
-- **Повторы:** только для GET и только при ошибке соединения до отправки (`httpx.ConnectError`), один раз. Изменяющие запросы не повторяются никогда.
+- **Повторы:** только для GET и только когда запрос гарантированно не ушёл (`ConnectError`, `ConnectTimeout`), один раз. Изменяющие запросы не повторяются никогда. В тестах «ноль вызовов» и в сценарии 4 повтор учитывается.
 - Каждый вызов: лог (метод, шаблон пути, статус, длительность), метрика, запись `meta.last_keitaro_call`. Тела ошибок проходят через санитайзер.
 - Схемы ответов (`schemas.py`) — Pydantic с `extra="ignore"`, обязательны только поля, которые мы используем. Сверены с [фикстурами](../keitaro-api/fixtures/README.md).
 
@@ -42,11 +42,14 @@ KOfferBinding: offer_id, share, state ("active" | "disabled")
 
 | Класс | Когда | `may_have_applied` |
 |---|---|---|
-| `KeitaroUnavailable` | `ConnectError` (запрос не ушёл) | False |
-| `KeitaroTimeout` | Таймаут чтения/записи после отправки | **True** для изменяющих запросов |
+| `KeitaroUnavailable` | `ConnectError`, `ConnectTimeout`, `PoolTimeout` — запрос гарантированно не ушёл | False |
+| `KeitaroTimeout` | `ReadTimeout`, `WriteTimeout` | **True** для изменяющих запросов |
+| `KeitaroTransportError` | `ReadError`, `WriteError`, `RemoteProtocolError` (обрыв после начала запроса) | **True** для изменяющих |
 | `KeitaroAuthError` | 401 / 403 | False |
 | `KeitaroNotFound` | 404 | False |
 | `KeitaroValidationError` | 400 / 406 / 422; разбирает `{"error": "..."}`, извлекает `offer_id` из «offer N does not exist» | False |
+
+Сервисы трактуют `may_have_applied` так: Create без известного ID → `context.may_exist = true` для **всех** неоднозначных исходов (таймаут, обрыв, 5xx, невалидный ответ); Push → восстановление.
 | `KeitaroServerError` | 5xx | True для изменяющих (не знаем, применилось ли) |
 | `KeitaroProtocolError` | Невалидный JSON или схема | True для изменяющих |
 
@@ -80,13 +83,16 @@ KOfferBinding: offer_id, share, state ("active" | "disabled")
 Режимы сбоев:
 | mode | Поведение |
 |---|---|
-| `connect_error` | Разрыв соединения до обработки (`may_have_applied=False`) |
+| `close_connection` | Сервер закрывает соединение без ответа после чтения запроса (у клиента — `RemoteProtocolError`, `may_have_applied=True`); изменение **не** применяется |
 | `timeout_before` | Задержка дольше таймаута клиента, изменение **не** применяется |
 | `timeout_after_apply` | Изменение применяется, ответ задерживается дольше таймаута |
 | `status_500` / `status_502` | Ответ ошибкой без применения |
 | `status_500_after_apply` | Применить и ответить 500 |
+| `status_406_offer` | Ответить 406 «offers: offer N does not exist» для первого оффера из тела запроса (проверка подсветки на валидном ID) |
+
+Ветку «запрос не ушёл» (`ConnectError` до отправки) HTTP-сервер воспроизвести не может — она проверяется в тестах бэкенда через `httpx.MockTransport`/respx. Сбой commit SQLite проверяется точкой инъекции в бэкенде (только в тестах, через dependency override).
 
 ## Контрактные тесты (QA-3)
 
 - `tests/contract/test_client_fixtures.py`: respx отдаёт ответы из фикстур → клиент парсит их без ошибок, поля, которые мы используем, совпадают.
-- `tests/contract/test_fake_parity.py`: те же сценарии вызовов против fake (in-process через ASGI) → множества ключей ответов совпадают с фикстурами; поведение PUT (замена списка, сохранение `id`, 406) совпадает с [payloads.md](../keitaro-api/payloads.md).
+- `tests/contract/test_fake_parity.py`: те же сценарии вызовов против fake (in-process через ASGI) → ключи **и вложенные поля** совпадают с фикстурами (включая `offers[].state/share/id`, `filters[].payload`, `country` у оффера, который клиент мапит в `countries`); значения, которые использует обёртка, совпадают; поведение PUT (замена списка, сохранение `id`, 406) — как в [payloads.md](../keitaro-api/payloads.md).

@@ -46,7 +46,7 @@ class MergeResult:
 def merge(local: Sequence[BindingState], remote: Sequence[RemoteOffer], offer_names: Mapping[int, str]) -> MergeResult
 ```
 
-Шаги 1–5 из features.md; если `needs_recompute`, вызывающий сервис применяет `shares.recompute` к активным строкам черновика, иначе `share := base_share`. Каждая строка таблицы переходов — отдельный параметризованный тест.
+Шаги 1–5 из features.md: `disabled` из K перекрывает оба слоя (доля из K, pin снят); `needs_recompute` = отличия по членству/pin **или** выровненные пользователем доли (`D.share ≠ старая B.share` при неизменном членстве). Если `needs_recompute`, вызывающий сервис применяет `shares.recompute` к активным строкам черновика, иначе `share := base_share`. Каждая строка таблицы переходов — отдельный параметризованный тест.
 
 ### `services/snapshot.py`
 
@@ -65,16 +65,20 @@ def as_set(offers) -> frozenset[tuple[int, str, int]]   # сравнение K/�
 
 ## Сервисы с I/O
 
-### Блокировки (`app/locks.py`)
+### Транзакции и блокировки
+
+- Чтения — `read_session()` (обычный `BEGIN`), записи — `write_tx()` (`BEGIN IMMEDIATE` до первого SQL); обе — новые короткие сессии ([02-data-model.md](02-data-model.md#подключение)). Ни одна транзакция не открыта во время HTTP.
 
 ```python
 class CampaignLocks:
-    def lock(self, campaign_id: int) -> asyncio.Lock      # создаётся лениво, хранится в dict
-    in_flight_pushes: set[int]                             # id записей stream_pushes, которые сейчас выполняются
+    def try_acquire(self, campaign_id: int) -> asyncio.Lock   # немедленный отказ, без ожидания
+    in_flight_pushes: set[int]                                  # id записей stream_pushes, выполняемых сейчас (индикация)
 ```
 
-- `sync.fetch` и `publisher.push/recheck` берут `lock(campaign_id)` неблокирующе: если занят → 409 `sync_in_progress` / `push_in_progress`.
-- Локальные действия редактора блокировку не берут: каждое — одна транзакция `BEGIN IMMEDIATE`, а SQLite сериализует писателей. Внутри транзакции проверяется отсутствие `pending` записи в `stream_pushes`.
+- `try_acquire`: `lock = self._locks.setdefault(id, asyncio.Lock())`; `if lock.locked(): raise Conflict`; `await lock.acquire()` — на свободном замке `acquire` не уступает управление (быстрый путь asyncio), поэтому между проверкой и захватом нет точки переключения. Освобождение — в `finally`.
+- Под блокировкой кампании работают: `sync.fetch`, `publisher.push/recheck`, и `creator` **после получения ID кампании** до сохранения в БД (иначе карточка могла бы импортировать полусозданную кампанию, которая затем откатится).
+- Локальные действия редактора блокировку не берут: каждое — одна `write_tx`, SQLite сериализует писателей. Внутри транзакции проверяется отсутствие `pending` записи. Fetch читает черновик **внутри** своей `write_tx` после HTTP, поэтому видит все локальные правки.
+- Источник истины о незавершённой публикации — запись в БД; `in_flight_pushes` только отличает «выполняется сейчас» от «брошена».
 
 ### `services/editor.py` — локальные действия
 
@@ -94,89 +98,102 @@ return views.stream(stream_id), notices
 ```
 
 - `add_offer`: оффер есть в кэше каталога (иначе 409 `offer_not_in_catalog`), не привязан (иначе 409 `offer_already_bound`); `sort_order = max + 1`; `base_status = "none"`.
-- `remove_offer`: `base_status == "none"` → DELETE строки; иначе `status = removed, share = 0, pinned = false`.
+- `remove_offer`: только `active` (иначе 409 `offer_not_active`); `base_status == "none"` → DELETE строки; иначе `status = removed, share = 0, pinned = false`.
 - `restore_offer`: только `removed`; оффер есть в каталоге; `status = active, pinned = false`.
 - `pin`/`unpin`: только `active`; доли не меняются.
 - `normalize`: `recompute` по текущим строкам.
-- `cancel`: `status, share, pinned := base_*`; строки с `base_status = "none"` удаляются.
+- `cancel`: **сначала** DELETE строк с `base_status = "none"`, затем для остальных `status, share, pinned := base_*` (так `none` никогда не попадает в `status`).
 
 ### `services/sync.py` — Fetch
 
 ```
 async def fetch(campaign_id):
-    async with locks.lock(campaign_id) (non-blocking):
-        remote_streams = await client.list_streams(campaign_id)        # HTTP вне транзакции
-        # 404 → кампания deleted_in_keitaro (транзакция), 409 на изменения
-        async with write_tx(session):
-            upsert streams (name, position, schema, type, state, fetched_at)
-            streams, которых нет в ответе → deleted_in_keitaro = true
+    lock = locks.try_acquire(campaign_id)                       # занят → 409 sync_in_progress
+    try:
+        if кампании нет локально: k_campaign = await client.get_campaign(campaign_id)   # имя, alias; 404 → 404
+        remote_streams = await client.list_streams(campaign_id)  # HTTP вне транзакции; 404 → кампания deleted_in_keitaro
+        async with write_tx() as s:
+            upsert campaign (если получали) и streams (name, position, schema, type, state, fetched_at)
+            потоки, которых нет в ответе → deleted_in_keitaro = true
             for stream in офферные:
-                if есть pending push → пропустить слияние этого потока (его разберёт восстановление), notice
-                result = merge.merge(local, remote, names)
-                применить result, при needs_recompute → recompute
-                has_duplicates = bool(result.duplicates)
-                if result.base_changed → событие external_change (scope="published")
+                raw = remote_offers(stream)
+                проверка сырого ответа: дубли offer_id, неизвестный state → has_duplicates/проблемный
+                pending = find_pending(stream)                   # брошенная публикация (lock наш → не выполняется)
+                if pending: resolve_from(raw, pending)          # те же правила, что recover, без лишнего GET
+                result = merge.merge(local, raw, names)
+                применить; при needs_recompute → shares.recompute
+                if result.base_changed → событие external_change (shares_before/after базы)
             campaign.synced = true, fetched_at = now
+    finally: lock.release()
 ```
 
 Создаватор после создания вызывает ту же функцию применения (без HTTP) с ответами `create_stream`.
 
 ### `services/publisher.py` — Push и восстановление
 
+Поведение и таблица исходов по фазам — [features.md](../plan/features.md#push). Код:
+
 ```
 async def push(stream_id, confirm_empty):
-    async with locks.lock(campaign_id) (non-blocking):
-        pending = find_pending(stream_id)
-        if pending: return await recover(pending)                       # сначала разбираемся со старой публикацией
+    lock = locks.try_acquire(campaign_id)                        # занят → 409 push_in_progress
+    try:
+        async with read_session(): pending = find_pending(stream_id)
+        if pending: return await recover(pending)               # брошенная — сначала разобрать
 
-        async with write_tx(session):                                   # T1: снимок + запись pending
+        async with write_tx() as s:                             # T1 (закрывается до HTTP)
             ensure_editable(stream); rows = load_bindings()
-            snap = snapshot.build(rows); errors = snapshot.validate(...)
-            if errors: raise 422
-            if not dirty: return view (ничего не делать)
+            snap = snapshot.build(rows); validate → 422
+            if not dirty: return view
             push = insert stream_pushes(status="pending", snapshot=snap)
         locks.in_flight_pushes.add(push.id)
         try:
-            remote = await client.get_stream(stream_id)                 # HTTP
-            if as_set(remote) == as_set(base): pass
-            elif as_set(remote) == as_set(snap.offers): return await confirm(push)   # уже применено
-            else: mark(push, "conflict"); raise 409 push_conflict
+            try: raw = await client.get_stream(stream_id)
+            except KeitaroNotFound: return finish(push, "failed", "stream_deleted", mark_stream_deleted=True)
+            except KeitaroError as e: return finish(push, "failed", e.code)        # ничего не отправляли → 502
+            check_raw(raw) → finish(push, "failed", "stream_invalid") + 422
+            k = as_set(raw.offers)
+            if k == as_set(base): pass
+            elif k == as_set(snap.offers): return await confirm(push)
+            else: return finish(push, "conflict") + 409
             if not snap.pin_only:
-                await client.replace_stream_offers(stream_id, snap.offers)  # HTTP
-            return await confirm(push)                                  # T2
-        except (KeitaroTimeout, KeitaroServerError, KeitaroProtocolError) as e if e.may_have_applied:
-            return await recover(push)
-        except KeitaroValidationError as e: mark(push, "failed", offer_id=e.offer_id); raise 409/422
-        except KeitaroUnavailable: mark(push, "failed"); raise 502
-        finally:
-            locks.in_flight_pushes.discard(push.id)
+                try: await client.replace_stream_offers(stream_id, snap.offers)
+                except KeitaroUnavailable: return finish(push, "failed", "keitaro_unavailable")
+                except KeitaroValidationError as e: return finish(push, "failed", "offer_rejected", offer_id=e.offer_id)
+                except KeitaroError as e if e.may_have_applied: return await recover(push)
+            return await confirm(push)
+        finally: locks.in_flight_pushes.discard(push.id)
+    finally: lock.release()
 
-async def confirm(push):                                                # T2, одна транзакция
-    base := snapshot для всех строк (removed → base removed/0; pins → base_pinned)
-    stream.last_pushed_at = now; push.status = "confirmed"; push.finished_at = now
-    insert stream_events(kind="push", scope="published", shares_before=base_old, shares_after=snapshot)
-    insert operation_log(kind="push", ok=True)
+async def confirm(push):                                        # T2 — одна write_tx
+    UPDATE stream_pushes SET status='confirmed', finished_at=now WHERE id=? AND status='pending'  -- rowcount == 1, иначе откат
+    база := снимок (removed → removed/0, pins → base_pinned); stream.last_pushed_at = now
+    stream_events(kind="push", scope="published", shares_before/after — только если доли менялись; pin-only — без долей)
+    operation_log(kind="push", ok=True)
+    # сбой SQLite здесь → запись остаётся pending → recover позже увидит K == снимок
 
-async def recover(push):
-    try: remote = await client.get_stream(stream_id)
+async def recover(push):                                        # под уже взятым lock
+    try: raw = await client.get_stream(stream_id)
+    except KeitaroNotFound: return finish(push, "failed", "stream_deleted", mark_stream_deleted=True)
     except KeitaroError: mark(push, outcome_unknown=True); raise 409 push_outcome_unknown
-    if as_set(remote) == as_set(push.snapshot.offers): return await confirm(push)
-    if as_set(remote) == as_set(base): mark(push, "failed"); raise 409 (можно повторить)
-    mark(push, "conflict"); raise 409 push_conflict
+    check_raw(raw)
+    if as_set(raw.offers) == as_set(push.snapshot.offers): return await confirm(push)
+    if as_set(raw.offers) == as_set(base): return finish(push, "failed", "push_failed_retryable") + 409
+    return finish(push, "conflict") + 409
 
-async def recheck(stream_id): под lock → recover(find_pending(stream_id))
+async def recheck(stream_id): lock → recover(find_pending(stream_id))
 ```
 
-- Если `confirm` упал (ошибка SQLite) — запись остаётся `pending`; следующий Push или «Проверить ещё раз» запускает `recover`, которое увидит K == снимок и подтвердит.
-- «Брошенная» публикация (процесс упал): запись `pending`, а её id нет в `in_flight_pushes` → в `StreamView.push` отдаётся `outcome_unknown: true`, UI показывает «Публикация прервана — Проверить».
-- На открытие карточки восстановление **не** запускается автоматически (OBS-6: F5 без вызовов Keitaro); его запускает пользователь кнопкой или любой следующий Push/Fetch.
+- `finish(push, status, code, …)` — одна `write_tx`: статус, `error_code`, `error_context`, `finished_at`, `operation_log`.
+- «Брошенная» публикация: `pending` в БД, id нет в `in_flight_pushes` → `StreamView.push.outcome_unknown = true`, UI: «Публикация прервана — Проверить ещё раз».
+- При открытии карточки восстановление **не** запускается автоматически (OBS-6: F5 без вызовов Keitaro): его запускают «Проверить ещё раз», следующий Push или Fetch.
 
 ### `services/creator.py`
 
 ```
 validate(input) → 422
 ids = input.*_id or catalog.defaults()
-campaign = await client.create_campaign(...)        # KeitaroTimeout → 502, context.may_exist=true (ID неизвестен; лог)
+campaign = await client.create_campaign(...)        # неоднозначная ошибка (may_have_applied) → 502, context.may_exist=true (ID неизвестен; лог)
+lock = locks.try_acquire(campaign.id)               # защищает полусозданную кампанию от импорта картой/Fetch
 try:
     s1 = await client.create_stream(flow1); s2 = await client.create_stream(flow2)
     async with write_tx: save campaign(created_via_wrapper, geo) + apply streams (как Fetch) + operation_log(create, ok)
@@ -185,10 +202,11 @@ except Exception as e:
     except KeitaroError: rolled_back = False
     operation_log(kind="rollback", ok=rolled_back) — при сбое БД пишется только в stdout
     raise 502 с context {campaign_id, step, rolled_back}
+finally: lock.release()
 ```
 
 `step` ∈ `create_campaign`, `create_flow_1`, `create_flow_2`, `save_local`.
 
 ### `services/views.py`
 
-Собирает `CampaignView`/`StreamView`: `dirty`, `changes_count` (строки с отличием по `status` или `pinned`), `changed` у строк, `share_sum_invalid` (белый поток, активные есть, сумма ≠ 100), `readonly_reason`, `push` (pending/outcome_unknown), `in_catalog` (JOIN с `offers`).
+Собирает `CampaignView`/`StreamView`: `dirty`, `changes_count` (строки с отличием по `status` или `pinned`), `shares_changed` (доли черновика ≠ базы — в том числе после «Выровнять» при `changes_count = 0`), `changed` у строк, `share_sum_invalid` (активные есть, сумма активных долей черновика ≠ 100 — **независимо от `dirty`**), `readonly_reason`, `push` (pending/outcome_unknown), `last_push_error` (из последней `failed`/`conflict` записи, если после неё не было `confirmed`), `in_catalog` (JOIN с `offers`).

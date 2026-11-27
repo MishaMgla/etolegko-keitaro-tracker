@@ -16,11 +16,11 @@
 - **Тесты:** профили дают разные пути; пустой ключ → ошибка запуска с понятным текстом.
 
 ## T1.3 БД и миграция `0001_initial`
-- `app/db.py`: engine, PRAGMA на connect, `write_tx()` с `BEGIN IMMEDIATE`, `UTCDateTime`.
+- `app/db.py`: `read_engine` (BEGIN) и `write_engine` (BEGIN IMMEDIATE), PRAGMA на connect, `read_session()` и `write_tx()` — короткие сессии; `UTCDateTime` с `ValueError` и фиксированным форматом.
 - `app/models.py`: все таблицы из [02-data-model.md](02-data-model.md) с CHECK и индексами, включая частичный `ux_pushes_pending`.
 - Alembic async `env.py`, `render_as_batch=True`, миграция `0001_initial`.
 - Проверка `meta.keitaro_base_url` при старте (lifespan): записать при первом старте, при несовпадении — отказ.
-- **Тесты:** миграция применяется на пустом файле; `alembic downgrade base && upgrade head`; CHECK отклоняют `removed + pinned`, долю 101; второй `pending` на поток → IntegrityError; запись с наивной датой → ошибка; несовпадение `keitaro_base_url` → отказ старта; две параллельные `write_tx` не падают с `database is locked` (busy_timeout).
+- **Тесты:** чтение в `read_session` не блокирует параллельную `write_tx`; транзакция не остаётся открытой после выхода из хелпера (`in_transaction()` = False); миграция применяется на пустом файле; `alembic downgrade base && upgrade head`; CHECK отклоняют `removed + pinned`, долю 101; второй `pending` на поток → IntegrityError; запись с наивной датой → ошибка; несовпадение `keitaro_base_url` → отказ старта; две параллельные `write_tx` не падают с `database is locked` (busy_timeout).
 - **DoD:** схема совпадает с документом (тест сравнивает `inspect()` с ожидаемым списком колонок).
 
 ## T1.4 Логирование и санитайзер (`app/logging.py`)
@@ -31,15 +31,15 @@
 ## T1.5 Ошибки и middleware (`app/errors.py`, `app/observability.py`)
 - `DomainError(code, http_status, detail, context, errors)` и подклассы из [03-backend-api.md](03-backend-api.md#общие-правила).
 - `RequestContextMiddleware` (ASGI), `OriginCheckMiddleware`, обработчики `DomainError`, `RequestValidationError`, `Exception`.
-- **Тесты:** request_id генерируется и возвращается; переданный валидный — сохраняется; невалидный — заменяется; 422 содержит `errors[].field`; 500 не раскрывает трейсбек в ответе; POST с чужим Origin → 403; без Origin при `ALLOW_MISSING_ORIGIN=false` → 403; GET с чужим Origin — разрешён.
+- **Тесты:** request_id генерируется и возвращается; переданный валидный — сохраняется; невалидный — заменяется; 422 содержит `errors[].field`; 500 не раскрывает трейсбек в ответе; POST с чужим Origin → 403; POST без Origin → 403; GET с чужим Origin — разрешён; Origin `http://127.0.0.1:<APP_PORT>` при нестандартном `APP_PORT` — разрешён; 502 `DomainError` пишется в `error_events`.
 
 ## T1.6 Клиент Keitaro (`app/keitaro/`)
 - По [04-keitaro-client-and-fake.md](04-keitaro-client-and-fake.md): методы, схемы, иерархия ошибок с `may_have_applied`, повтор GET при `ConnectError`, лог + метрика + `meta.last_keitaro_call` на каждый вызов.
-- **Тесты (respx):** каждый метод на фикстурах; 401/404/406/500/таймаут → правильный класс и `may_have_applied`; `offer_id` извлекается из текста 406; GET повторяется один раз при ConnectError, POST/PUT — никогда; `X-Request-ID` прокидывается; тело ошибки в логе санитизировано.
+- **Тесты (respx / MockTransport):** каждый метод на фикстурах; 401/404/406/500, `ConnectError`, `ConnectTimeout`, `PoolTimeout`, `ReadTimeout`, `ReadError`, `RemoteProtocolError` → правильный класс и `may_have_applied`; `offer_id` извлекается из текста 406; GET повторяется один раз при ConnectError, POST/PUT — никогда; `X-Request-ID` прокидывается; тело ошибки в логе санитизировано.
 
 ## T1.7 Fake Keitaro (`fake_keitaro/`)
 - По [04-keitaro-client-and-fake.md](04-keitaro-client-and-fake.md#fake-keitaro-fake_keitaro): состояние, сид из фикстур, все эндпоинты, `/__fake__/*`, режимы сбоев, журнал вызовов. Dockerfile.
-- **Тесты (в `fake_keitaro/tests`):** PUT заменяет список и сохраняет `id` привязки; 406 на неизвестный оффер и неизвестный `state`; `disabled` сохраняется; DELETE кампании → 404 на потоки; каждый режим сбоя (`timeout_after_apply` применяет изменение, `timeout_before` — нет); reset.
+- **Тесты (в `fake_keitaro/tests`):** PUT заменяет список и сохраняет `id` привязки; 406 на неизвестный оффер и неизвестный `state`; `disabled` сохраняется; DELETE кампании → 404 на потоки; каждый режим сбоя (`timeout_after_apply` и `status_500_after_apply` применяют изменение, `timeout_before`, `close_connection`, `status_500` — нет; `status_406_offer` возвращает ID из тела); `times` ограничивает число срабатываний; reset; журнал вызовов.
 - **Контракт (QA-3):** `backend/tests/contract/test_fake_parity.py` — ключи ответов fake ⊇ ключи, которые парсит клиент, и совпадают с фикстурами.
 
 ## T1.8 Каталог (`services/catalog.py`, `api/catalog.py`)
@@ -59,7 +59,8 @@
 
 ## T1.11 Docker и compose
 - `backend/Dockerfile` (uv, непривилегированный пользователь, `alembic upgrade head && uvicorn --workers 1`), `frontend/Dockerfile` (build → nginx), `nginx.conf` (SPA fallback, proxy `/api`, `/health`, `/metrics`, `X-Forwarded-For`), `fake_keitaro/Dockerfile`.
-- `docker-compose.yml` по [01-repo-layout.md](01-repo-layout.md#docker-compose): порт только `127.0.0.1:${APP_PORT}`, healthcheck, том, профиль `fake`.
+- `docker-compose.yml` по [01-repo-layout.md](01-repo-layout.md#docker-compose): порт только `127.0.0.1:${APP_PORT}`, healthcheck, том, профиль `fake`; uvicorn с `--proxy-headers --forwarded-allow-ips` (подсеть compose); nginx перезаписывает `X-Forwarded-For` и пробрасывает `Origin`.
+- `make backup` (скрипт на Python `sqlite3.Connection.backup`).
 - **Проверка:** `docker compose up` и `KEITARO_PROFILE=fake docker compose --profile fake up` на чистом клоне; `docker compose ps` — healthy; с хоста недоступен порт backend.
 
 ## T1.12 CI (`.github/workflows/ci.yml`)

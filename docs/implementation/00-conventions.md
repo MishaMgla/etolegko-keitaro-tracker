@@ -51,6 +51,8 @@
 | `make e2e` | Поднимает стек с профилем `fake` и запускает Playwright |
 | `make lint` | ruff, mypy, eslint, prettier --check, tsc |
 | `make up` / `make down` | `docker compose up -d --build` / `down` |
+| `make backup` | Консистентная копия БД текущего профиля через SQLite Online Backup API в `backups/<profile>-<дата>.db` |
+| `make types` | Генерация `frontend/src/api/schema.d.ts` из OpenAPI бэкенда (openapi-typescript); CI проверяет, что файл актуален |
 
 ## Переменные окружения
 
@@ -59,13 +61,14 @@
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
 | `KEITARO_PROFILE` | `emulator` | `emulator` или `fake`; определяет файл БД `data/<profile>/app.db` |
-| `KEITARO_BASE_URL` | `https://keitaro-for-tests.etolegko.com/admin_api/v1` | Для `fake` — `http://fake-keitaro:8090/admin_api/v1` (compose) или `http://localhost:8090/admin_api/v1` |
-| `KEITARO_API_KEY` | — | Обязателен; для `fake` любой непустой |
+| `KEITARO_BASE_URL` | зависит от профиля | Если не задан: `emulator` → `https://keitaro-for-tests.etolegko.com/admin_api/v1`, `fake` → `http://localhost:8090/admin_api/v1`. В compose для `fake` задаётся `http://fake-keitaro:8090/admin_api/v1` |
+| `KEITARO_API_KEY` | — | Обязателен, не короче 8 символов (иначе санитайзер «по значению» ненадёжен); для `fake` — `fake-local-key` из `.env.example` |
 | `KEITARO_TIMEOUT_SECONDS` | `10` | Таймаут одного вызова |
 | `DATA_DIR` | `./data` | Корень для БД и логов |
 | `OFFERS_CACHE_TTL_SECONDS` | `3600` | TTL кэша каталога |
 | `CAMPAIGNS_LIST_TTL_SECONDS` | `60` | Не чаще этого обновлять список кампаний при открытии страницы |
-| `ALLOWED_ORIGINS` | `http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173` | Origin для изменяющих запросов |
+| `ALLOWED_ORIGINS` | вычисляется | По умолчанию `http://localhost:${APP_PORT}`, `http://127.0.0.1:${APP_PORT}`, `http://localhost:5173`, `http://127.0.0.1:5173`. Проверка Origin включена всегда, в тестах клиент передаёт разрешённый Origin |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Для uvicorn `--proxy-headers`: в compose — подсеть внутренней сети, чтобы IP клиента брался из `X-Forwarded-For` только от nginx |
 | `LOG_LEVEL` | `INFO` | |
 | `LOG_FORMAT` | `console` | `console` или `json` |
 | `LOG_FILE_ENABLED` | `true` | Файл `data/<profile>/logs/app.log` |

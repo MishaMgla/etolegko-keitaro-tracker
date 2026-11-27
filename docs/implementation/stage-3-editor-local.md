@@ -8,10 +8,10 @@
 - Шаблон и правила каждого действия по [05-editor-engine.md](05-editor-engine.md#serviceseditorpy--локальные-действия): `add_offer`, `remove_offer`, `restore_offer`, `pin`, `unpin`, `normalize`, `cancel`; `ensure_editable` (офферный, не удалён, без дублей, без `pending` push).
 - **Тесты (интеграционные, без Keitaro — respx не должен получить ни одного запроса):**
   - ED-5: 3 → Add → 25×4, жёлтый; повтор (активный и архивный) → 409; оффер вне каталога → 409; Add в не офферный поток → 409.
-  - ED-6: 25×4 → Remove третьего → 34/33/0/33; Add → Remove до публикации → строки нет, поток белый.
+  - ED-6: 25×4 → Remove третьего → 34/33/0/33; Add → Remove до публикации → строки нет, поток белый; Remove `removed`/`disabled` → 409 `offer_not_active`.
   - ED-7: Bring back → активна без pin; вне каталога → 409.
   - ED-8: Pin 25 → Add/Remove/Bring back других не меняют 25; Pin для removed/disabled → 409.
-  - ED-11: Add + Remove + Pin → Cancel → строки побайтно равны исходным.
+  - ED-11: Add + Remove + Pin → Cancel → строки побайтно равны исходным; Cancel не нарушает CHECK (строки `none` удаляются до копирования базы).
   - Любое действие при `pending` push → 409 `push_in_progress`.
   - Конкурентность: два одновременных Add разных офферов в один поток (две задачи, две сессии) → оба применены, `sort_order` уникальны, доли пересчитаны по итоговому составу.
 

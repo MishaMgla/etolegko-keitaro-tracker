@@ -6,16 +6,21 @@
 
 - URL: `sqlite+aiosqlite:///{DATA_DIR}/{KEITARO_PROFILE}/app.db`; каталог создаётся при старте.
 - На каждое соединение (`event.listen(engine.sync_engine, "connect")`): `PRAGMA journal_mode=WAL`, `PRAGMA foreign_keys=ON`, `PRAGMA busy_timeout=5000`, `PRAGMA synchronous=NORMAL`.
-- Транзакции записи начинаются с `BEGIN IMMEDIATE`: в aiosqlite включаем `isolation_level=None` у pysqlite-драйвера и сами шлём `BEGIN IMMEDIATE` в событии `begin` (рецепт SQLAlchemy для SQLite). Хелпер `async with write_tx(session):`.
-- Одна `AsyncSession` на HTTP-запрос (`api/deps.py`). Фоновые задачи создают свою сессию.
+- **Два движка на один файл** (рецепт SQLAlchemy для SQLite: драйвер в `isolation_level=None`, свой `BEGIN` в событии `begin`):
+  - `read_engine` — событие `begin` шлёт обычный `BEGIN` (deferred): чтения не захватывают писателя;
+  - `write_engine` — событие `begin` шлёт `BEGIN IMMEDIATE`: писатель захватывается **до первого SQL** транзакции.
+- Хелперы: `async with read_session() as s:` и `async with write_tx() as s:` — каждый создаёт **новую короткую** `AsyncSession` и закрывает её на выходе. Долгоживущей сессии на запрос нет: так ни одна транзакция не может случайно остаться открытой на время HTTP к Keitaro.
+- Правило: внутри `write_tx` нет `await` на HTTP; сервисы читают через `read_session`, решают, затем пишут в `write_tx`, перечитывая и проверяя состояние внутри неё.
+- Тест: ответ Keitaro задержан на 2 с во время Push → в это время успешно выполняется Add в другом потоке (и в том же — 409 из-за `pending`, а не `database is locked`).
 - Alembic: `render_as_batch=True`, тот же URL из `Settings`. Миграции применяются при старте контейнера и командой `make migrate`.
 
 ## Типы
 
-- `UTCDateTime` — `TypeDecorator` над `String`: пишет `datetime` в ISO-8601 UTC, читает с `tzinfo=UTC`. Наивные даты запрещены (assert).
+- `UTCDateTime` — `TypeDecorator` над `String`: наивная дата → `ValueError` (не `assert`, он исчезает под `-O`); aware → `astimezone(UTC)` и формат `YYYY-MM-DDTHH:MM:SS.ffffffZ` фиксированной длины (сортируется как строка); чтение — с `tzinfo=UTC`.
 - JSON — `sqlalchemy.JSON` (в SQLite это TEXT).
 - Булевы — `Boolean` (0/1), `server_default="0"`.
 - Перечисления — `String` + `CheckConstraint` (не `Enum`: проще миграции в SQLite).
+- **Все колонки статусов, долей, флагов и FK — `NOT NULL`** (CHECK в SQLite пропускает NULL). Все CHECK и индексы **именованы** (`ck_stream_offers_share_range`, …) — иначе batch-миграции Alembic их теряют или дублируют.
 
 ## Таблицы
 
@@ -103,13 +108,14 @@
 | status | TEXT | CHECK IN (`pending`,`confirmed`,`failed`,`conflict`) |
 | snapshot | JSON | NOT NULL — `{"offers":[{"offer_id","state","share"}], "removed":[offer_id], "pins":{offer_id: bool}, "pin_only": bool}` |
 | outcome_unknown | BOOLEAN | NOT NULL, default 0 |
-| error_code | TEXT | NULL |
+| error_code | TEXT | NULL (`push_conflict`, `stream_deleted`, `offer_rejected`, `keitaro_unavailable`, …) |
 | error_detail | TEXT | NULL (санитизированный) |
+| error_context | JSON | NULL (`{"offer_id": 18002}` — для подсветки после перезагрузки) |
 | request_id | TEXT | NOT NULL |
 | created_at | UTCDateTime | NOT NULL |
 | finished_at | UTCDateTime | NULL |
 
-- Частичный уникальный индекс: `CREATE UNIQUE INDEX ux_pushes_pending ON stream_pushes(stream_id) WHERE status = 'pending'` — не больше одной незавершённой публикации на поток (гарантия на уровне БД).
+- Частичный уникальный индекс: `Index("ux_pushes_pending", "stream_id", unique=True, sqlite_where=text("status = 'pending'"))` — не больше одной незавершённой публикации на поток. Тест после миграции (в том числе после batch-пересоздания таблицы): две завершённые попытки одного потока разрешены, вторая `pending` — IntegrityError.
 
 ### `stream_events` — история (ED-17)
 | Колонка | Тип | Ограничения |
@@ -146,15 +152,15 @@
 | level | TEXT | NOT NULL |
 | message | TEXT | NOT NULL (≤ 4 КБ) |
 | stack | TEXT | NULL (≤ 4 КБ) |
-| fingerprint | TEXT | NOT NULL — хеш message + первой строки стека |
-| count | INTEGER | NOT NULL, default 1 — для схлопнутых дублей |
+| fingerprint | TEXT | NOT NULL, индекс — хеш message + первой строки стека (для группировки в UI) |
+| count | INTEGER | NOT NULL, default 1 — сколько раз фронт схлопнул эту ошибку у себя до отправки |
 | request_id | TEXT | NULL, индекс |
 | path | TEXT | NULL (без query) |
 | user_agent | TEXT | NULL |
 | context | JSON | NULL |
 | created_at | UTCDateTime | NOT NULL, индекс |
 
-Очистка записей старше 7 дней — при старте и раз в час (фоновая задача в lifespan).
+Каждое вхождение — **отдельная строка** со своим `request_id` (на сервере не схлопываем, иначе поиск по коду из toast теряет записи); объём ограничен хранением 7 дней. Очистка — при старте и раз в час (фоновая задача в lifespan).
 
 ## Почему так
 
