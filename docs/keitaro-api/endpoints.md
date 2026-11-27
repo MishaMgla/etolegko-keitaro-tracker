@@ -11,7 +11,7 @@
 | GET | `/campaigns/{id}` | Карточка кампании в редакторе |
 | PUT | `/campaigns/{id}` | Пока не нужен |
 | DELETE | `/campaigns/{id}` | Откат, если создание потоков упало; уборка тестовых кампаний |
-| POST | `/campaigns/{id}/{switch}` | Включение/выключение (`switch` — вероятно `enable`/`disable`, проверить) |
+| POST | `/campaigns/{id}/{switch}` | Не используем (по официальной спецификации — `enable`/`disable`/`restore`) |
 | GET | `/campaigns/{id}/streams` | Потоки кампании в редакторе |
 
 ## Потоки
@@ -30,12 +30,12 @@
 |---|---|---|
 | GET | `/offers` | Автокомплит офферов (пагинации в OpenAPI нет — кэшируем) |
 | GET | `/offers/{id}` | Проверка оффера перед созданием |
-| GET | `/groups?type=` | Выбор группы (`type=campaigns`, проверить) |
+| GET | `/groups?type=campaigns` | Выбор группы (с `type` и без ответ одинаковый) |
 | GET | `/domains` | Выбор домена |
 | GET | `/traffic_sources` | Выбор источника |
 
 ## Служебные (не `/admin_api`)
 
 - `GET /admin/requests?account_id=&via=&limit=` — журнал своих API-вызовов. Удобно для отладки.
-- `GET /admin/accounts`, `POST /admin/accounts` — аккаунты. Параметр `account_id` есть и у списка кампаний; разобраться, нужен ли он нам.
+- `GET /admin/accounts`, `POST /admin/accounts` — аккаунты кандидатов в эмуляторе. Обёртке `account_id` не нужен.
 - `/admin/session`, `/admin/github/*` — вход в UI, обёртке не нужны.

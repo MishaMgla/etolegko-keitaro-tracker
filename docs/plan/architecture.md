@@ -3,9 +3,9 @@
 ## Стек
 
 - **Бэкенд:** Python 3.12, FastAPI, SQLAlchemy 2.0 (async), Alembic, Pydantic v2 + pydantic-settings, httpx. Зависимости через `uv`.
-- **БД:** PostgreSQL в docker-compose. SQLite как запасной вариант для запуска без Docker.
+- **БД:** PostgreSQL в docker-compose (один вариант, без запасной SQLite).
 - **Фронт:** Vite + React + TypeScript, shadcn/ui (Tailwind), TanStack Query, React Router.
-- **Тесты:** pytest + respx (моки Keitaro), vitest для алгоритма долей на фронте (если он будет дублироваться).
+- **Тесты:** pytest + respx (моки Keitaro) и Postgres в тестовом контейнере. Алгоритм долей существует только на бэкенде, поэтому фронт-тесты не обязательны.
 - **Запуск:** `docker compose up` поднимает db + backend (миграции при старте) + frontend.
 
 ## Структура репозитория
@@ -22,7 +22,7 @@ backend/
     services/creator.py
     services/editor.py
     services/shares.py # чистый алгоритм распределения долей
-    api/               # роутеры: campaigns, editor, catalog, settings
+    api/               # роутеры: campaigns, editor, catalog
   alembic/
   tests/
 frontend/
@@ -43,33 +43,34 @@ Keitaro остаётся источником правды. Локально х�
 
 | Таблица | Ключевые поля |
 |---|---|
-| `settings` | `domain_id`, `group_id`, `traffic_source_id`, `redirect_url` (`https://google.com`) |
 | `offers` | Кэш каталога: `id` (Keitaro), `name`, `country[]`, `state`, `synced_at` |
-| `campaigns` | `id` (Keitaro), `name`, `alias`, `url`, `created_via_wrapper`, `geo[]`, `fetched_at` |
-| `streams` | `id` (Keitaro), `campaign_id`, `name`, `position`, `has_offers`, `last_pushed_at` |
-| `stream_offers` | `stream_id`, `offer_id` (unique вместе); черновик: `status` (`active`/`removed`), `share`, `pinned`; опубликовано: `published_status` (`active`/`removed`/`none`), `published_share`; `keitaro_binding_id` |
-| `operation_log` | Журнал: `stream_id`, `action` (add/remove/bring_back/pin/unpin/push/cancel/fetch), `payload` JSON, `created_at` |
+| `campaigns` | `id` (Keitaro), `name`, `alias`, `url`, `created_via_wrapper`, `geo[]`, `fetched_at`, `deleted_in_keitaro` |
+| `streams` | `id` (Keitaro), `campaign_id`, `name`, `position`, `fetched_at`, `last_pushed_at`, `deleted_in_keitaro`, `has_duplicates` |
+| `stream_offers` | `stream_id`, `offer_id` (unique вместе), `sort_order`, `offer_name` (снимок); черновик: `status` (`active`/`removed`), `share`, `pinned`; база: `base_status` (`active`/`removed`/`none`), `base_share`, `base_pinned`; `keitaro_binding_id` |
+| `operation_log` | Только значимые события: create, rollback, push, конфликт и их ошибки. Поля: `kind`, `campaign_id`, `stream_id`, `ok`, `details` JSON, `created_at` |
 
-«Жёлтый» поток не хранится отдельным полем: он вычисляется сравнением черновика с опубликованным слоем в `stream_offers`.
+«Жёлтый» поток не хранится отдельным полем: он вычисляется сравнением черновика с базой в `stream_offers`. Для потока показывается таблица офферов, если у него есть хоть одна привязка.
 
 ## API бэкенда
 
 | Метод | Путь | Назначение |
 |---|---|---|
 | GET | `/api/offers?q=` | Автокомплит по кэшу (кэш обновляется из `GET /offers` по TTL или по кнопке) |
-| GET | `/api/catalog` | Домены, группы, источники для настроек |
-| GET/PUT | `/api/settings` | Значения по умолчанию для создаватора |
+| GET | `/api/catalog` | Домены, группы, источники и выбор по умолчанию для блока «Дополнительно» в создаваторе |
 | POST | `/api/campaigns` | Создаватор: `{name, geo: ["AU"], offer_id}` |
 | GET | `/api/campaigns` | Список кампаний (Keitaro + отметка, есть ли локально) |
-| GET | `/api/campaigns/{id}` | Кампания и потоки из нашей БД (черновик и признак «жёлтый») |
+| GET | `/api/campaigns/{id}` | Кампания и потоки из нашей БД (черновик, «жёлтый», предупреждения). Если локальных данных нет — сначала выполняется Fetch |
 | POST | `/api/campaigns/{id}/fetch` | Fetch Streams — синхронизация с Keitaro |
 | POST | `/api/streams/{id}/offers` | Add offer `{offer_id}` |
 | POST | `/api/streams/{id}/offers/{offer_id}/remove` | Remove |
 | POST | `/api/streams/{id}/offers/{offer_id}/restore` | Bring back |
 | POST | `/api/streams/{id}/offers/{offer_id}/pin` · `/unpin` | Закрепить или открепить долю |
-| POST | `/api/streams/{id}/push` | Опубликовать в Keitaro |
+| POST | `/api/streams/{id}/push` | Опубликовать в Keitaro. `409` — конфликт с Keitaro, `422` — сумма ≠ 100 или дубли |
+| POST | `/api/streams/{id}/normalize` | «Выровнять доли» — пересчитать по алгоритму |
 | POST | `/api/streams/{id}/cancel` | Откатить черновик |
 
-Все изменяющие эндпоинты редактора возвращают обновлённый поток целиком, и фронт просто перерисовывает его.
+Все изменяющие эндпоинты редактора возвращают обновлённый поток целиком: доли, флаги и `notices` (тексты для toast и плашек). Фронт просто перерисовывает поток.
+
+Ошибки бэкенда: `{"detail": "<текст для пользователя>", "code": "<машинный код>"}`. Код 409 — конфликт или дубль, 422 — валидация, 502 — Keitaro недоступен или ответил ошибкой.
 
 Ключ Keitaro живёт только на бэкенде. Фронт с Keitaro напрямую не общается.
