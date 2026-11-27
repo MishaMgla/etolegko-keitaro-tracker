@@ -235,7 +235,14 @@ class ErrorEvent(Base):
     """Одно вхождение ошибки бэкенда или фронта."""
 
     __tablename__ = "error_events"
-    __table_args__ = (CheckConstraint("source IN ('backend', 'frontend')", name="ck_error_events_source"),)
+    __table_args__ = (
+        CheckConstraint("source IN ('backend', 'frontend')", name="ck_error_events_source"),
+        # Лимит 4 КБ — в байтах: length() от TEXT считал бы символы.
+        CheckConstraint("length(CAST(message AS BLOB)) <= 4096", name="ck_error_events_message_len"),
+        CheckConstraint(
+            "stack IS NULL OR length(CAST(stack AS BLOB)) <= 4096", name="ck_error_events_stack_len"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     source: Mapped[str] = mapped_column(Text)

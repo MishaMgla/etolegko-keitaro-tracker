@@ -136,16 +136,32 @@ async def test_load_streams_by_position(seeded: Settings) -> None:
 
 async def test_load_bindings_by_sort_order(seeded: Settings) -> None:
     async with write_tx() as s:
-        # Порядок вставки и offer_id не совпадают с sort_order.
-        for offer_id, sort_order, status in ((101, 2, "active"), (102, 0, "removed"), (103, 1, "disabled")):
-            s.add(_binding(10, offer_id, sort_order, status))
+        # Вставка в обратном порядке sort_order; id и offer_id идут ещё в двух других порядках.
+        for binding_id, offer_id, sort_order, status in (
+            (2, 101, 2, "active"),
+            (3, 103, 1, "disabled"),
+            (1, 102, 0, "removed"),
+        ):
+            binding = _binding(10, offer_id, sort_order, status)
+            binding.id = binding_id
+            s.add(binding)
             await s.flush()
         s.add(_binding(11, 200, 0))
 
     async with read_session() as s:
-        bindings = await queries.load_bindings(s, 10)
-        empty = await queries.load_bindings(s, 12)
+        # SQLite читает эти строки по индексу (stream_id, sort_order), и без ORDER BY порядок совпал бы
+        # случайно. Прагма разворачивает все выборки без ORDER BY.
+        await s.execute(text("PRAGMA reverse_unordered_selects=ON"))
+        try:
+            unordered = await s.scalars(select(StreamOffer.offer_id).where(StreamOffer.stream_id == 10))
+            unordered_ids = list(unordered)
+            bindings = await queries.load_bindings(s, 10)
+            empty = await queries.load_bindings(s, 12)
+        finally:
+            # Прагма живёт на соединении, а соединение вернётся в пул.
+            await s.execute(text("PRAGMA reverse_unordered_selects=OFF"))
 
+    assert unordered_ids != [102, 103, 101]
     assert [binding.offer_id for binding in bindings] == [102, 103, 101]
     assert empty == []
 

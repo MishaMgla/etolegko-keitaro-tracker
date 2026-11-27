@@ -1,3 +1,4 @@
+import shutil
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -7,7 +8,6 @@ import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
-from alembic.operations import Operations
 from pydantic import SecretStr
 from sqlalchemy import Engine, create_engine, event, insert, inspect, select, text
 from sqlalchemy.dialects import sqlite
@@ -169,7 +169,11 @@ EXPECTED_CHECKS: dict[str, set[str]] = {
     "stream_pushes": {"ck_stream_pushes_status"},
     "stream_events": {"ck_stream_events_kind", "ck_stream_events_scope"},
     "operation_log": {"ck_operation_log_kind"},
-    "error_events": {"ck_error_events_source"},
+    "error_events": {
+        "ck_error_events_source",
+        "ck_error_events_message_len",
+        "ck_error_events_stack_len",
+    },
 }
 
 
@@ -524,26 +528,178 @@ def test_only_one_pending_push_per_stream(engine: Engine) -> None:
     _assert_single_pending_per_stream(engine)
 
 
-def test_constraints_survive_batch_recreation(engine: Engine) -> None:
-    before = {table: inspect(engine).get_check_constraints(table) for table in EXPECTED_CHECKS}
+def _scripts_copy(config: Config, target: Path, *, with_versions: bool = True) -> Path:
+    """Копия каталога миграций: настоящий env.py и свои ревизии. Возвращает каталог ревизий."""
+    source = BACKEND_DIR / "alembic"
+    versions = target / "versions"
+    versions.mkdir(parents=True)
+    for name in ("env.py", "script.py.mako"):
+        shutil.copy(source / name, target / name)
+    if with_versions:
+        for revision in (source / "versions").glob("*.py"):
+            shutil.copy(revision, versions / revision.name)
+    config.set_main_option("script_location", str(target))
+    return versions
 
-    # Миграции выполняются без PRAGMA foreign_keys (см. alembic/env.py), поэтому отдельный движок.
-    migration_engine = create_engine(engine.url)
-    with migration_engine.begin() as connection:
-        operations = Operations(MigrationContext.configure(connection))
-        for table in ("stream_pushes", "stream_offers"):
-            with operations.batch_alter_table(table, recreate="always"):
-                pass
-    migration_engine.dispose()
-    engine.dispose()
 
-    schema = _schema_sql(engine)
-    assert "WHERE status = 'pending'" in schema["ux_pushes_pending"]
-    for table in ("stream_pushes", "stream_offers"):
-        names = sorted(str(check["name"]) for check in inspect(engine).get_check_constraints(table))
-        assert names == sorted(str(check["name"]) for check in before[table])
+_RECREATE_REVISION = """
+from alembic import op
+
+revision = "9999_recreate"
+down_revision = "0001_initial"
+
+
+def upgrade() -> None:
+    for table in {tables!r}:
+        with op.batch_alter_table(table, recreate="always"):
+            pass
+"""
+
+
+def _table_shape(engine: Engine, table: str) -> dict[str, Any]:
+    inspector = inspect(engine)
+    with engine.connect() as connection:
+        sql = connection.scalar(text("SELECT sql FROM sqlite_master WHERE name = :name"), {"name": table})
+        indexes = {
+            row.name: (
+                row.unique,
+                row.partial,
+                [
+                    tuple(column)
+                    for column in connection.execute(
+                        text('SELECT name, "desc" FROM pragma_index_xinfo(:name) WHERE "key" = 1'),
+                        {"name": row.name},
+                    )
+                ],
+            )
+            for row in connection.execute(text(f"PRAGMA index_list('{table}')"))
+        }
+    return {
+        "columns": [
+            (c["name"], str(c["type"]), c["nullable"], c["default"]) for c in inspector.get_columns(table)
+        ],
+        "checks": {c["name"]: c["sqltext"] for c in inspector.get_check_constraints(table)},
+        "unique": {c["name"]: c["column_names"] for c in inspector.get_unique_constraints(table)},
+        "foreign_keys": inspector.get_foreign_keys(table),
+        "autoincrement": "AUTOINCREMENT" in str(sql),
+        "indexes": indexes,
+    }
+
+
+def test_schema_survives_batch_recreation(engine: Engine, alembic_config: Config, tmp_path: Path) -> None:
     _seed_stream(engine)
+    with Session(engine, expire_on_commit=False) as session:
+        kept = StreamOffer(**_binding_values())
+        deleted = StreamOffer(**_binding_values(offer_id=101, sort_order=1))
+        session.add(kept)
+        session.flush()
+        session.add(deleted)
+        session.commit()
+        # Удаляется строка с наибольшим id: без AUTOINCREMENT и его счётчика он бы выдался снова.
+        session.delete(deleted)
+        session.commit()
+    before = {table: _table_shape(engine, table) for table in EXPECTED_COLUMNS}
+
+    versions = _scripts_copy(alembic_config, tmp_path / "scripts")
+    revision = _RECREATE_REVISION.format(tables=tuple(EXPECTED_COLUMNS))
+    (versions / "9999_recreate.py").write_text(revision, encoding="utf-8")
+    engine.dispose()
+    command.upgrade(alembic_config, "head")
+
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "9999_recreate"
+        # Пересоздание родительских таблиц не стёрло дочерние строки.
+        assert connection.scalars(text("SELECT id FROM stream_offers")).all() == [kept.id]
+    assert {table: _table_shape(engine, table) for table in EXPECTED_COLUMNS} == before
+    assert before["stream_offers"]["autoincrement"]
+    assert before["stream_events"]["indexes"]["ix_stream_events_stream_id_id"][2] == [
+        ("stream_id", 0),
+        ("id", 1),
+    ]
+    assert "WHERE status = 'pending'" in _schema_sql(engine)["ux_pushes_pending"]
+
+    with Session(engine, expire_on_commit=False) as session:
+        added = StreamOffer(**_binding_values(offer_id=102, sort_order=2))
+        session.add(added)
+        session.commit()
+    assert added.id > deleted.id
     _assert_single_pending_per_stream(engine)
+
+
+def test_batch_recreation_keeps_counter_of_emptied_table(
+    engine: Engine, alembic_config: Config, tmp_path: Path
+) -> None:
+    _seed_stream(engine)
+    with Session(engine, expire_on_commit=False) as session:
+        deleted = StreamOffer(**_binding_values())
+        session.add(deleted)
+        session.commit()
+        session.delete(deleted)
+        session.commit()
+
+    versions = _scripts_copy(alembic_config, tmp_path / "scripts")
+    revision = _RECREATE_REVISION.format(tables=("stream_offers",))
+    (versions / "9999_recreate.py").write_text(revision, encoding="utf-8")
+    command.upgrade(alembic_config, "head")
+
+    with Session(engine, expire_on_commit=False) as session:
+        added = StreamOffer(**_binding_values())
+        session.add(added)
+        session.commit()
+    assert added.id > deleted.id
+
+
+def test_autogenerate_renders_utc_datetime_as_string(
+    settings: Settings, alembic_config: Config, tmp_path: Path
+) -> None:
+    # Без ревизий и на пустой базе autogenerate описывает все таблицы моделей.
+    versions = _scripts_copy(alembic_config, tmp_path / "scripts", with_versions=False)
+
+    command.revision(alembic_config, message="probe", autogenerate=True)
+
+    [generated] = versions.glob("*.py")
+    source = generated.read_text(encoding="utf-8")
+    assert "sa.Column('listed_at', sa.String(length=27), nullable=False)" in source
+    assert "sa.Column('fetched_at', sa.String(length=27), nullable=True)" in source
+    assert "UTCDateTime" not in source
+    assert "app.db_types" not in source
+
+
+@pytest.mark.parametrize("column", ["message", "stack"])
+@pytest.mark.parametrize(
+    "value",
+    ["a" * 4096, "я" * 2048],
+    ids=["ascii", "cyrillic"],
+)
+def test_error_event_text_limit_in_bytes(engine: Engine, column: str, value: str) -> None:
+    assert len(value.encode()) == 4096
+    values: dict[str, Any] = {
+        "source": "backend",
+        "level": "error",
+        "message": "m",
+        "fingerprint": "f",
+        "created_at": MOMENT,
+    }
+
+    with engine.begin() as connection:
+        connection.execute(insert(ErrorEvent).values(values | {column: value}))
+    with (
+        pytest.raises(IntegrityError, match=f"ck_error_events_{column}_len"),
+        engine.begin() as connection,
+    ):
+        connection.execute(insert(ErrorEvent).values(values | {column: value + "a"}))
+
+
+def test_error_event_without_stack_is_accepted(engine: Engine) -> None:
+    with Session(engine) as session, session.begin():
+        session.add(
+            ErrorEvent(
+                source="frontend", level="error", message="m", stack=None, fingerprint="f", created_at=MOMENT
+            )
+        )
+
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT stack IS NULL FROM error_events")) == 1
 
 
 def test_insert_order_within_one_flush_follows_foreign_keys(engine: Engine) -> None:

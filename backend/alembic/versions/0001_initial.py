@@ -239,6 +239,10 @@ def upgrade() -> None:
         _moment("created_at"),
         sa.PrimaryKeyConstraint("id", name="pk_error_events"),
         sa.CheckConstraint("source IN ('backend', 'frontend')", name="ck_error_events_source"),
+        sa.CheckConstraint("length(CAST(message AS BLOB)) <= 4096", name="ck_error_events_message_len"),
+        sa.CheckConstraint(
+            "stack IS NULL OR length(CAST(stack AS BLOB)) <= 4096", name="ck_error_events_stack_len"
+        ),
     )
     op.create_index("ix_error_events_fingerprint", "error_events", ["fingerprint"])
     op.create_index("ix_error_events_request_id", "error_events", ["request_id"])
