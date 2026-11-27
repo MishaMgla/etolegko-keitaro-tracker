@@ -558,22 +558,21 @@ def upgrade() -> None:
 
 def _table_shape(engine: Engine, table: str) -> dict[str, Any]:
     inspector = inspect(engine)
+    indexes: dict[str, tuple[int, int, list[tuple[str, int]]]] = {}
     with engine.connect() as connection:
         sql = connection.scalar(text("SELECT sql FROM sqlite_master WHERE name = :name"), {"name": table})
-        indexes = {
-            row.name: (
-                row.unique,
-                row.partial,
-                [
-                    tuple(column)
-                    for column in connection.execute(
-                        text('SELECT name, "desc" FROM pragma_index_xinfo(:name) WHERE "key" = 1'),
-                        {"name": row.name},
-                    )
-                ],
-            )
-            for row in connection.execute(text(f"PRAGMA index_list('{table}')"))
-        }
+        for row in connection.execute(text(f"PRAGMA index_list('{table}')")).all():
+            columns = [
+                (column.name, column.desc)
+                for column in connection.execute(
+                    text('SELECT name, "desc" FROM pragma_index_xinfo(:name) WHERE "key" = 1'),
+                    {"name": row.name},
+                )
+            ]
+            # Индексы PK и UNIQUE SQLite нумерует по порядку ограничений в DDL, а batch-режим Alembic
+            # переносит ограничения из множества, в случайном порядке. Их различают колонки, а не имя.
+            key = row.name if row.origin == "c" else f"{row.origin}:{','.join(name for name, _ in columns)}"
+            indexes[key] = (row.unique, row.partial, columns)
     return {
         "columns": [
             (c["name"], str(c["type"]), c["nullable"], c["default"]) for c in inspector.get_columns(table)

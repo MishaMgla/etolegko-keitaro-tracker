@@ -70,7 +70,7 @@ backend/tests/integration/__init__.py
 - [x] 5. `errors.py`, `queries.py`, `countries.py`.
 - [x] 6. Тесты, `verify`.
 
-- [ ] 7. **Доработка по ревью оркестратора (Codex sol):**
+- [x] 7. **Доработка по ревью оркестратора (Codex sol):**
   - `error_events`: именованные CHECK на длину в **байтах** — `ck_error_events_message_len`: `length(CAST(message AS BLOB)) <= 4096`, `ck_error_events_stack_len`: `stack IS NULL OR length(CAST(stack AS BLOB)) <= 4096` — в модели и в `0001_initial`; тест: 4097 байт → IntegrityError, 4096 — ок, `stack=NULL` — ок.
   - `stream_offers` (и прочие таблицы с ожидаемым AUTOINCREMENT): `sqlite_autoincrement=True` в `__table_args__`; индекс `stream_events (stream_id, id DESC)` объявлен через `sa.text("id DESC")` / `desc()`, чтобы batch-пересоздание его сохраняло; расширить batch-тест: после пересоздания таблиц через `batch_alter_table` (пустая операция с `recreate="always"`) — удалённый `id` не переиспользуется, индекс сохраняет `DESC` (`PRAGMA index_xinfo`), `ux_pushes_pending` на месте.
   - `alembic/env.py`: `render_item`, который рендерит `UTCDateTime` как `sa.String(length=27)`; тест: `alembic.autogenerate.render._repr_type` (или `render_item` напрямую) для колонки `UTCDateTime` даёт `sa.String(length=27)`.
@@ -109,3 +109,4 @@ _(пусто)_
 - итерация 1: пункт 1 — `config.py`, `clock.py`, тесты (`override_settings(settings)` — контекстный менеджер, `.env` модуль сам не читает); дальше пункт 2.
 - итерация 1: пункты 2–3 — типы, модели, Alembic и `0001_initial`, `test_schema.py` (добавлен CHECK `ck_operation_log_kind`; связи только child→parent с `lazy="raise"`; `db.py` и `queries.py` уже в коммите, их импортирует env.py); дальше тесты и пункты 4–5.
 - итерация 1: пункты 4–6 — `db.py`, `queries.py`, `errors.py`, `countries.py` и тесты; `verify` проходит (156 тестов); для следующих задач: `init_db`/`dispose_db`/`check_meta` — async, `PUSH_SETTLE_SECONDS` < 3 × таймаут отклоняется конфигом, программным миграциям нельзя давать соединение с `foreign_keys=ON`; `make types` в Makefile всё ещё заглушка «появится в W0-02», но в эту задачу не входит; дальше — ревью оркестратора.
+- итерация 1: пункт 7 — CHECK на байты в `error_events`, перенос `AUTOINCREMENT` (со счётчиком) и `DESC` через batch в `env.py`, `render_item`, тесты (в том числе порядка `load_bindings`); исправлен нестабильный batch-тест (Alembic переставляет `UNIQUE`, служебные индексы теперь сверяются по колонкам); `verify` проходит (163 теста); дальше — повторное ревью оркестратора.
