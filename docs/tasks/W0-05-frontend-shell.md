@@ -28,6 +28,7 @@
 frontend/src/**
 frontend/vite.config.ts
 frontend/components.json
+!frontend/src/api/schema.d.ts
 ```
 
 - `frontend/src/**` (кроме `frontend/src/api/schema.d.ts` — его генерирует W0-03): точки сборки `main.tsx`, `App.tsx`, `routes.tsx`, `index.css`; `components/Layout.tsx`, `components/CopyButton.tsx`, `components/ui/**` (через `npx shadcn add`); `api/{client,errors,query-client,types}.ts`, `api/hooks/**`; `lib/{request-id,countries,format}.ts`; заглушки страниц `features/*/*Page.tsx` («Скоро здесь будет …»); тестовый стенд `test/**`; тесты этих модулей

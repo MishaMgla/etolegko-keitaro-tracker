@@ -46,7 +46,6 @@ backend/tests/api/test_streams_api.py
 - Cancel → поток белый;
 - events: пагинация, порядок;
 - POST без Origin → 403; несуществующий поток → 404 `stream_not_found`;
-- `push` и `push/recheck` пока отвечают 501 (заглушки сохранены).
 
 ## verify
 

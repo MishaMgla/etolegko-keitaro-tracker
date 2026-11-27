@@ -53,9 +53,13 @@ backend/tests/test_app_contracts.py
 
 ## Контракт
 
-**Точка сборки `main.py`** — `create_app(settings=None) -> FastAPI`, lifespan вызывает по порядку: `logging.configure_logging`, `sentry.init_sentry`, `db.init_db` + `db.check_meta`, создание `KeitaroClient` (в `app.state.keitaro`), `observability.install`, `metrics.install`, `catalog.warmup_in_background`, `system.start_retention_task`; при `E2E_MODE` — подключение роутера `testing`; при остановке — отмена задач, закрытие клиента, `db.dispose_db`. Все эти функции существуют в своих модулях (заглушки ничего не делают и не падают).
+**Точка сборки `main.py`** — `create_app(settings=None) -> FastAPI`:
+- **при сборке приложения** (middleware и роутеры нельзя добавлять из lifespan): `logging.configure_logging`, `sentry.init_sentry`, `observability.install` (middleware и обработчики ошибок), `metrics.install`, подключение всех роутеров; при `E2E_MODE` — роутер `testing`;
+- **в lifespan** (ресурсы): `db.init_db` + `db.check_meta`, создание `KeitaroClient` (в `app.state.keitaro`), `catalog.warmup_in_background`, `system.start_retention_task`; при остановке — отмена задач, закрытие клиента, `db.dispose_db`.
 
-**Роутеры** — по файлу на группу, все пути и методы из `03-backend-api.md`, `response_model`, `responses` с кодами ошибок; тело — `raise not_implemented()` (501, `code="not_implemented"`), кроме `GET /health` (уже рабочий).
+Все эти функции существуют в своих модулях. `logging.configure_logging`, `logging.get_logger` и `logging.sanitize` — **рабочий минимум** (structlog в stdout, console/json, маскирование по ключам), чтобы задачи волны 1 не зависели от W1-02; полную реализацию (санитайзер по значению, файл, трейсбеки) делает W1-02. Остальные — заглушки, которые ничего не делают и не падают.
+
+**Роутеры** — по файлу на группу, все пути и методы из `03-backend-api.md`, `response_model`, `responses` с кодами ошибок; заглушка помечается декоратором `@stub` из `app/api/deps.py` (регистрирует путь в `STUB_ENDPOINTS` и отвечает 501 `code="not_implemented"`). Реализуя эндпоинт, задача просто убирает декоратор — постоянный тест проверяет 501 только для зарегистрированных заглушек и не требует правок.
 
 **Сервисы и чистые функции** — сигнатуры дословно из `05-editor-engine.md`, в частности:
 - `merge.parse_remote(raw: RawStream) -> tuple[list[RemoteOffer], list[str]]`, `merge.merge(local, remote, offer_names, normalize_pending: bool) -> MergeResult`;
@@ -63,7 +67,10 @@ backend/tests/test_app_contracts.py
 - `locks.CampaignLocks`: `async try_acquire(id)`, `async acquire_wait(id, timeout)`, `release(id)`, `in_flight_pushes: set[int]`; синглтон `locks.campaign_locks`;
 - `editor.*` возвращают `EditorResult(stream_id: int, notices: list[Notice])` — сборку `StreamView` делает слой API через `views.stream_view(...)`;
 - `publisher.push(...)`, `publisher.confirm(...)`, `publisher.finish(...)`; `recovery.recover(push_id)`, `recovery.recheck(stream_id)`, `recovery.resolve_from_list(session, stream, raw, push)`;
-- `system.record_error(source, level, message, *, stack=None, request_id=None, path=None, context=None)`;
+- `system.record_error(source, level, message, *, stack=None, request_id=None, path=None, user_agent=None, context=None, count=1)`;
+- `publisher.confirm(push_id, *, session=None)`, `publisher.finish(push_id, status, code, *, session=None, offer_id=None, flag_stream=None, mark_stream_deleted=False)`; `PushResult(stream_id, status: Literal["confirmed","recovered","noop"], notices)`;
+- `recovery.resend(push_id)`, `ResolveOutcome = Literal["confirmed","failed","conflict","settling","resend"]`; `sync.apply_remote_streams(...) -> ApplyResult(notices, resend_push_ids)`;
+- `keitaro.schemas.KStream` с сырыми `offers: list[dict]` и `to_raw() -> RawStream`; наблюдатель клиента `on_call(method, path_template, status, duration_ms, error)`;
 - `metrics.install(app)`, `metrics.observe_keitaro_call(...)`, `metrics.inc_push(result)`, `metrics.inc_create(result)`, `metrics.inc_frontend_errors(n)`.
 
 **Генерация типов** — `scripts/gen_types.sh`: импортирует `create_app` (без запуска сервера), выгружает `app.openapi()` в JSON, запускает `npx openapi-typescript` с фиксированной версией из `frontend/package.json` → `frontend/src/api/schema.d.ts`.
@@ -83,7 +90,9 @@ backend/tests/test_app_contracts.py
 `backend/tests/test_app_contracts.py`:
 - `test_app_starts_with_all_hooks` — lifespan вызывает каждый хук ровно один раз (подмена `monkeypatch` и счётчики), `/health` → 200.
 - `test_openapi_has_all_endpoints` — каждый путь и метод из таблиц `03-backend-api.md` (список в тесте) есть в `app.openapi()`.
-- `test_stub_endpoints_return_501` — параметризовано по всем эндпоинтам, кроме `/health`, с разрешённым `Origin`: 501, тело по `ErrorResponse`, `code == "not_implemented"`.
+- `test_stub_endpoints_return_501` — параметризовано по `STUB_ENDPOINTS` (на момент W0 — все, кроме `/health`) с разрешённым `Origin`: 501, тело по `ErrorResponse`, `code == "not_implemented"`. Тест остаётся зелёным по мере реализации эндпоинтов.
+- `test_middleware_installed_at_build` — `create_app()` без lifespan уже содержит middleware request_id (ответ на `/health` имеет `X-Request-ID`).
+- `test_minimal_logging_works` — `get_logger().info("x", api_key="s")` → в stdout строка с `***`.
 - `test_signatures_exist` — для списка (модуль, имя) из `05-editor-engine.md` объект существует и вызываем; для async-функций `inspect.iscoroutinefunction`.
 - `test_testing_router_only_in_e2e_mode` — без `E2E_MODE` пути `/api/__test__/*` нет в OpenAPI.
 - `test_keitaro_schemas_parse_fixtures` — схемы ответов разбирают каждую фикстуру из `docs/keitaro-api/fixtures/` без ошибок.
@@ -105,7 +114,7 @@ git diff --exit-code frontend/src/api/schema.d.ts
 - [ ] Изменены только файлы из «Владеет».
 - [ ] Каждая сигнатура из `05-editor-engine.md` и `04-keitaro-client-and-fake.md` существует с указанными именами, аргументами и типами.
 - [ ] Точка сборки подключает все хуки; ни одной задаче следующих волн не нужно менять `main.py`.
-- [ ] Ревью диффа `gpt-6.2-sol` проведено оркестратором, замечания закрыты.
+- [ ] [оркестратор] Ревью диффа `gpt-6.2-sol` проведено, замечания закрыты.
 
 ## Блокеры
 

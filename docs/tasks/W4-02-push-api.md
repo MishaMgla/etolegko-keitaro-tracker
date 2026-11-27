@@ -50,6 +50,7 @@ backend/tests/api/test_push_api.py
 - GET в recover недоступен → 409 `push_outcome_unknown`, `result="outcome_unknown"`;
 - recheck без `pending` → 409 `nothing_to_recheck`;
 - POST без Origin → 403.
+- во время Push (ответ PUT задержан барьером через `FaultInjectingTransport`/событие) `POST .../offers` того же потока → 409 `push_in_progress`, другого потока → 200; ни одного `database is locked`.
 
 ## verify
 

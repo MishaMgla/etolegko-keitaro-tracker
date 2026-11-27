@@ -32,6 +32,7 @@ docker-compose.yml
 docker-compose.e2e.yml
 scripts/check_compose.sh
 backend/tests/test_deploy_config.py
+README.md
 ```
 
 - `backend/Dockerfile`, `frontend/Dockerfile`, `frontend/nginx.conf`
@@ -52,7 +53,8 @@ backend/tests/test_deploy_config.py
 - [ ] 3. `docker-compose.yml`, `docker-compose.e2e.yml`.
 - [ ] 4. `scripts/check_compose.sh`: `docker compose config -q` для обоих вариантов, если Docker есть; иначе — пропуск с сообщением.
 - [ ] 5. `backend/tests/test_deploy_config.py` — статические проверки конфигурации (без Docker).
-- [ ] 6. `verify`.
+- [ ] 6. Раздел «Запуск» в `README.md`: `docker compose up` (эмулятор), профиль `fake`, порт, переменные из `.env.example`.
+- [ ] 7. `verify`.
 
 ## Тесты
 
@@ -71,6 +73,8 @@ backend/tests/test_deploy_config.py
 (cd backend && uv run pytest tests/test_deploy_config.py -q)
 bash -n scripts/check_compose.sh
 ```
+
+Запускается оркестратором **после слияния волны 1** (нужен Dockerfile fake из W1-05):
 
 ```bash verify-orchestrator
 scripts/check_compose.sh

@@ -12,6 +12,9 @@ class KeitaroClient:
     async def delete_campaign(self, campaign_id: int) -> None
     async def list_streams(self, campaign_id: int) -> list[KStream]
     async def get_stream(self, stream_id: int) -> KStream
+    # KStream: метаданные потока валидируются (id, name, position, schema, type, state, filters),
+    # а offers хранятся СЫРЫМИ (list[dict]) — без валидации, чтобы проверки дублей и неизвестных state
+    # шли по исходному ответу; KStream.to_raw() -> RawStream
     async def create_stream(self, payload: KStreamCreate) -> KStream
     async def replace_stream_offers(self, stream_id: int, offers: list[KOfferBinding]) -> KStream   # PUT {"offers": [...]}
     async def list_offers(self) -> list[KOffer]
@@ -23,7 +26,7 @@ class KeitaroClient:
 - Заголовки: `Api-Key`, `X-Request-ID` (прокидывается из контекста), `Accept: application/json`.
 - Таймаут: `httpx.Timeout(KEITARO_TIMEOUT_SECONDS, connect=5)`.
 - **Повторы:** только для GET и только когда запрос гарантированно не ушёл (`ConnectError`, `ConnectTimeout`), один раз. Изменяющие запросы не повторяются никогда. В тестах «ноль вызовов» и в сценарии 4 повтор учитывается.
-- Каждый вызов: лог (метод, шаблон пути, статус, длительность), метрика, запись `meta.last_keitaro_call`. Тела ошибок проходят через санитайзер.
+- Каждый вызов вызывает наблюдатель `on_call(method, path_template, status, duration_ms, error)`; наблюдатель по умолчанию пишет лог, `meta.last_keitaro_call` и метрику (`metrics.observe_keitaro_call(..., duration_seconds=duration_ms / 1000)` — перевод единиц здесь). Тела ошибок проходят через санитайзер.
 - Схемы ответов (`schemas.py`) — Pydantic с `extra="ignore"`, обязательны только поля, которые мы используем. Сверены с [фикстурами](../keitaro-api/fixtures/README.md).
 
 ### Payload'ы (проверены на эмуляторе)

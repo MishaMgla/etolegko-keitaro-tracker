@@ -40,7 +40,9 @@ docs/keitaro-api/payloads.md
 ## verify
 
 ```bash verify
-grep -q "Проверки реализации" docs/keitaro-api/payloads.md
+grep -q "## Проверки реализации" docs/keitaro-api/payloads.md
+for n in 1 2 3; do grep -qE "^### Сценарий $n .*SHA [0-9a-f]{7,}" docs/keitaro-api/payloads.md; done
+grep -q "Уборка:.*совпадает с исходным" docs/keitaro-api/payloads.md
 ```
 
 ## Критерии приёмки

@@ -55,7 +55,7 @@ backend/tests/integration/test_migrations.py
 - `test_rollback_on_exception` — исключение внутри `write_tx` → изменения не сохранены.
 - `test_concurrent_writes_20` — 20 задач по одному INSERT через `write_tx` → все 20 строк, ни одной ошибки.
 - `test_check_meta_first_start_and_mismatch` — первый вызов пишет meta; второй с другим URL → RuntimeError с URL в тексте.
-- `test_profiles_isolated` — профили `fake` и `emulator` создают разные файлы; строка, записанная в одном, не видна в другом.
+- `test_profiles_isolated` — профили `fake` и `emulator` создают разные файлы; кампания с **одинаковым ID 1000, но разными именами** записана в каждый — каждый профиль видит только свою.
 - `test_utc_datetime_format` — значение в БД имеет длину 27 и сортируется лексикографически как время.
 
 `tests/integration/test_migrations.py`:
@@ -64,7 +64,7 @@ backend/tests/integration/test_migrations.py
 ## verify
 
 ```bash verify
-(cd backend && uv run pytest tests/integration/test_db.py tests/integration/test_migrations.py tests/test_contracts.py -q)
+(cd backend && uv run pytest tests/integration/test_db.py tests/integration/test_migrations.py tests/integration/test_schema.py -q)
 (cd backend && uv run ruff check app tests && uv run mypy app)
 ```
 
@@ -72,7 +72,7 @@ backend/tests/integration/test_migrations.py
 
 - [ ] Все тесты из «Тесты» существуют и проходят.
 - [ ] `verify` проходит целиком.
-- [ ] Изменены только файлы из «Владеет»; сигнатуры `app/db.py` не изменились (`tests/test_contracts.py` зелёный).
+- [ ] Изменены только файлы из «Владеет»; сигнатуры `app/db.py` не изменились (`tests/integration/test_schema.py` и `tests/test_app_contracts.py` зелёные).
 - [ ] В коде нет `assert` для проверки входных данных.
 - [ ] Ни одна транзакция не открывается вне хелперов.
 

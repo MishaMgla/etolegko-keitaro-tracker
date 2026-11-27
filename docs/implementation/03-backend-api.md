@@ -35,6 +35,7 @@ StreamView  = { id, name, position, schema, is_offer_stream: boolean,
                 normalize_pending: boolean,
                 share_sum_invalid: boolean, active_share_sum: number,   // по черновику, независимо от dirty
                 push: null | { status: "pending", outcome_unknown: boolean, settling_until: string | null, started_at },
+                // PushResult (внутренний) различает confirmed | recovered | noop; recovered — подтверждено через восстановление
                 last_push_error: null | { code, detail, offer_id? },   // из последней failed/conflict записи stream_pushes — переживает F5
                 shares_changed: boolean,                              // доли черновика ≠ базы (в том числе после «Выровнять»)
                 offers: OfferRow[] }                                // в порядке sort_order; пусто у не офферного

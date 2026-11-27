@@ -3,8 +3,10 @@
 
 Команды:
   verify <task_file> [--rev REV]      печатает единственный непустой блок ```bash verify (из ревизии REV, если задана)
-  owned <task_file>                   печатает пути/глобы из раздела «Владеет» (по одному в строке)
-  status <task_file>                  печатает статус из шапки
+  owned <task_file> [--rev REV]       печатает глобы из блока ```owned (из ревизии REV, если задана)
+  status <task_file> [--rev REV]      печатает статус из шапки
+  check-range <task_file> <base> <tip>  проверяет, что base...tip лежит во «Владеет» (для слияния)
+  verify-orchestrator <task_file> [--rev REV]  печатает блоки ```bash verify-orchestrator
   set-status <task_file> <status>     меняет статус в шапке
   check-diff <task_file> <base>       проверяет, что изменения ветки (коммиты + рабочее дерево) лежат в «Владеет»
   promise <final_message_file>        печатает TASK_DONE / BLOCKED / CONTINUE по последней непустой строке или NONE
@@ -56,8 +58,8 @@ def section(text: str, title: str) -> str:
 OWNED_RE = re.compile(r"^```owned\n(.*?)^```$", re.M | re.S)
 
 
-def owned_globs(path: str) -> list[str]:
-    body = section(read_task(path), "Владеет")
+def owned_globs(path: str, rev: str | None = None) -> list[str]:
+    body = section(read_task(path, rev), "Владеет")
     block = OWNED_RE.findall(body)
     if block:  # машиночитаемый блок — единственный источник истины
         globs = [ln.strip() for ln in block[0].splitlines() if ln.strip()]
@@ -76,23 +78,44 @@ def owned_globs(path: str) -> list[str]:
     return globs
 
 
+def _expand_braces(g: str) -> list[str]:
+    m = re.search(r"\{([^{}]*)\}", g)
+    if not m:
+        return [g]
+    return [x for alt in m.group(1).split(",") for x in _expand_braces(g[: m.start()] + alt + g[m.end():])]
+
+
+def _glob_to_regex(g: str) -> re.Pattern[str]:
+    out, i = [], 0
+    while i < len(g):
+        if g.startswith("**/", i):
+            out.append("(?:.*/)?"); i += 3
+        elif g.startswith("**", i):
+            out.append(".*"); i += 2
+        elif g[i] == "*":
+            out.append("[^/]*"); i += 1
+        elif g[i] == "?":
+            out.append("[^/]"); i += 1
+        else:
+            out.append(re.escape(g[i])); i += 1
+    return re.compile("^" + "".join(out) + "$")
+
+
 def matches(path: str, globs: list[str]) -> bool:
-    for g in globs:
-        g = g.rstrip("/")
-        if fnmatch.fnmatchcase(path, g) or path == g:
-            return True
-        if g.endswith("/**") and path.startswith(g[:-3] + "/"):
-            return True
-        if "{" in g:  # раскрытие {a,b}
-            m = re.match(r"(.*)\{([^}]*)\}(.*)", g)
-            if m and any(matches(path, [m.group(1) + alt + m.group(3)]) for alt in m.group(2).split(",")):
-                return True
-    return False
+    """Семантика как у git :(glob): * и ? не пересекают '/', ** — пересекает; {a,b}; '!глоб' исключает."""
+    include = [x for g in globs if not g.startswith("!") for x in _expand_braces(g)]
+    exclude = [x for g in globs if g.startswith("!") for x in _expand_braces(g[1:])]
+    if any(_glob_to_regex(g).match(path) for g in exclude):
+        return False
+    return any(_glob_to_regex(g).match(path) for g in include)
 
 
 def changed_files(base: str) -> list[str]:
+    """Все изменения ветки: коммиты от базы, индекс, рабочее дерево, неотслеживаемые; переименования — оба пути."""
     out = set()
-    for args in (["git", "diff", "--name-only", f"{base}...HEAD"], ["git", "diff", "--name-only", "HEAD"],
+    for args in (["git", "diff", "--no-renames", "--name-only", f"{base}...HEAD"],
+                 ["git", "diff", "--no-renames", "--name-only", "--cached"],
+                 ["git", "diff", "--no-renames", "--name-only"],
                  ["git", "ls-files", "--others", "--exclude-standard"]):
         res = subprocess.run(args, capture_output=True, text=True, check=True)
         out |= {line for line in res.stdout.splitlines() if line}
@@ -100,16 +123,37 @@ def changed_files(base: str) -> list[str]:
 
 
 def cmd_check_diff(path: str, base: str) -> None:
-    globs = owned_globs(path)
+    globs = owned_globs(path, base)  # владение — из утверждённой ревизии, не из правок исполнителя
     bad = [f for f in changed_files(base) if f != path and not f.startswith(".ralph/") and not matches(f, globs)]
     if bad:
         print("\n".join(bad))
         sys.exit(1)
 
 
-def cmd_status(path: str) -> None:
-    m = STATUS_RE.search(read_task(path))
-    print(m.group(1) if m else "?")
+def cmd_check_range(path: str, base: str, tip: str) -> None:
+    """Для слияния: изменения base...tip лежат во «Владеет» карточки из base (плюс сама карточка)."""
+    globs = owned_globs(path, base)
+    res = subprocess.run(["git", "diff", "--no-renames", "--name-only", f"{base}...{tip}"],
+                         capture_output=True, text=True, check=True)
+    bad = [f for f in res.stdout.splitlines() if f and f != path and not matches(f, globs)]
+    if bad:
+        print("\n".join(bad))
+        sys.exit(1)
+
+
+VERIFY_ORCH_RE = re.compile(r"^```bash verify-orchestrator\n(.*?)^```$", re.M | re.S)
+
+
+def cmd_verify_orchestrator(path: str, rev: str | None) -> None:
+    blocks = VERIFY_ORCH_RE.findall(read_task(path, rev))
+    print("\n".join(b.strip() for b in blocks))
+
+
+def cmd_status(path: str, rev: str | None = None) -> None:
+    m = STATUS_RE.search(read_task(path, rev))
+    if not m:
+        die("Строка статуса не найдена", 5)
+    print(m.group(1))
 
 
 def cmd_set_status(path: str, status: str) -> None:
@@ -140,9 +184,14 @@ def main(argv: list[str]) -> None:
         rev = args[args.index("--rev") + 1] if "--rev" in args else None
         cmd_verify(args[0], rev)
     elif cmd == "owned":
-        print("\n".join(owned_globs(args[0])))
+        rev = args[args.index("--rev") + 1] if "--rev" in args else None
+        print("\n".join(owned_globs(args[0], rev)))
     elif cmd == "status":
-        cmd_status(args[0])
+        cmd_status(args[0], args[args.index("--rev") + 1] if "--rev" in args else None)
+    elif cmd == "check-range":
+        cmd_check_range(args[0], args[1], args[2])
+    elif cmd == "verify-orchestrator":
+        cmd_verify_orchestrator(args[0], args[args.index("--rev") + 1] if "--rev" in args else None)
     elif cmd == "set-status":
         cmd_set_status(args[0], args[1])
     elif cmd == "check-diff":

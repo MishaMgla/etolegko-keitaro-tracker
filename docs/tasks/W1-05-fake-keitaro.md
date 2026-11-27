@@ -69,7 +69,7 @@ fake_keitaro/Dockerfile
 - `test_reset_and_seed_video` — после `seed video` кампания с потоками как описано; `reset` очищает.
 - `test_calls_journal` — каждый вызов API записан (метод, путь, статус).
 
-Задержки в тестах — 0.2–0.5 с (параметр `delay_seconds`), не реальные 15 с.
+Задержки в тестах — 0.2–0.5 с (параметр `delay_seconds`), не реальные 15 с. Режимы с задержкой и `close_connection` проверяются на **настоящем HTTP**: fake поднимается uvicorn в фоновом потоке на `127.0.0.1` со случайным портом (pytest-socket разрешает localhost), клиент — `httpx.AsyncClient` с коротким таймаутом. Серверные режимы нужны для e2e; интеграционные тесты бэкенда используют клиентские сбои `FaultInjectingTransport` (W0-04).
 
 ## verify
 

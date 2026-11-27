@@ -36,7 +36,7 @@ backend/tests/integration/test_sync_list.py
 
 ## Контракт
 
-Сигнатуры из W0-03: `async fetch(campaign_id) -> FetchResult(notices)`, `async apply_remote_streams(session, campaign, raw_streams, *, created_via_wrapper=False) -> list[Notice]` (используется создаватором в W3-02), `async open_campaign(campaign_id)` (авто-Fetch для `GET /api/campaigns/{id}`), `async list_campaigns(refresh: Literal["auto","force"]) -> CampaignList`. Блокировка — `campaign_locks.try_acquire` (занята → `LockBusy` → 409 `sync_in_progress`).
+Сигнатуры из W0-03: `async fetch(campaign_id) -> FetchResult(notices)`, `async apply_remote_streams(session, campaign, raw_streams, *, created_via_wrapper=False) -> ApplyResult(notices, resend_push_ids)` (используется создаватором в W3-02; `resend_push_ids` в этой задаче всегда пуст — заполнит W4-01), `async open_campaign(campaign_id)` (авто-Fetch для `GET /api/campaigns/{id}`), `async list_campaigns(refresh: Literal["auto","force"]) -> CampaignList`. Блокировка — `campaign_locks.try_acquire` (занята → `LockBusy` → 409 `sync_in_progress`).
 
 ## План
 
@@ -77,7 +77,7 @@ backend/tests/integration/test_sync_list.py
 - [ ] `verify` проходит целиком.
 - [ ] Изменены только файлы из «Владеет».
 - [ ] Ни один HTTP-вызов не выполняется внутри `write_tx`; черновик читается внутри `write_tx` после HTTP.
-- [ ] Ревью диффа `gpt-6.2-sol` проведено оркестратором.
+- [ ] [оркестратор] Ревью диффа `gpt-6.2-sol` проведено.
 
 ## Блокеры
 

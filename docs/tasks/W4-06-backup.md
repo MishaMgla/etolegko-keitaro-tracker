@@ -27,6 +27,7 @@
 scripts/backup.py
 Makefile
 backend/tests/integration/test_backup.py
+backend/Dockerfile
 ```
 
 - `scripts/backup.py`, цель `backup` в `Makefile`
@@ -35,7 +36,7 @@ backend/tests/integration/test_backup.py
 ## План
 
 - [ ] 1. `scripts/backup.py [--profile P] [--out DIR]`: путь БД из `Settings`, `sqlite3.connect(src).backup(dst)`, имя `backups/<profile>-<YYYYMMDD-HHMMSS>.db`, вывод пути; ошибка, если БД нет.
-- [ ] 2. Цель `make backup` (в Docker — через `docker compose exec backend python /app/scripts/backup.py`, локально — напрямую; описать оба в справке скрипта).
+- [ ] 2. `backend/Dockerfile` копирует `scripts/backup.py` в образ (`/app/scripts/backup.py`). Цель `make backup` (в Docker — через `docker compose exec backend python /app/scripts/backup.py`, локально — напрямую; описать оба в справке скрипта).
 - [ ] 3. Тест, `verify`.
 
 ## Тесты

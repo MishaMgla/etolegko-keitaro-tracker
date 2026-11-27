@@ -41,7 +41,8 @@ e2e/tests/zero-calls.spec.ts
 `tests/perf/test_editor_latency.py` (`@pytest.mark.perf`): файловая SQLite, поток из 50 офферов, разрешённый Origin; прогрев 10 запросов не измеряется; 100 измерений одного HTTP-запроса Add и 100 — Remove (подготовка вне таймера); p95 каждого < 200 мс; вывод p50/p95 в отчёт.
 
 `tests/integration/test_sequences.py` (HTTP через `client`, fake in-process):
-- SH-6: Fetch `50/40` → предупреждение (белый) → Pin → предупреждение остаётся, Push → 422 → Normalize → `50/50` → Fetch → `50/50`, жёлтый; отдельно без Pin: Normalize → `changes_count=0`, `shares_changed=true`;
+- SH-6: Fetch `A50/B40` → предупреждение (белый) → Pin **A (50)** → предупреждение остаётся, Push → 422 → Normalize → `50/50` (A закреплён на 50, B получает остаток 50) → Fetch → `50/50`, жёлтый; отдельно без Pin: Normalize → `50/50`, `changes_count=0`, `shares_changed=true`;
+- ED-15 (T4.3): Fetch, в котором поток пропал → `readonly_reason=deleted_in_keitaro` → Add и Push → 409 `stream_readonly`;
 - ED-16: дубли из Fetch → Add и Push → 409 `stream_readonly`; дубли впервые в GET перед Push → 409, поток проблемный;
 - OBS-8: после успешного Push через API — `editor_push_total{result="ok"}` вырос на 1; после конфликта — `conflict`.
 

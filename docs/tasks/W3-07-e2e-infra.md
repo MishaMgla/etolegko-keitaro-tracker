@@ -42,9 +42,9 @@ Makefile
 
 ## Контракт
 
-- `POST /api/__test__/reset` (только при `E2E_MODE=true`): закрывает соединения, удаляет файл БД профиля, `init_db` + миграция, очищает кэши в памяти (справочники, блокировки, rate limit). 204.
+- `POST /api/__test__/reset` (только при `E2E_MODE=true`): закрывает соединения, удаляет файл БД профиля, `init_db` + миграция, очищает кэши в памяти (справочники, блокировки, rate limit), затем **синхронно** `await catalog.refresh_offers()` — после ответа 204 каталог уже наполнен.
 - Playwright-фикстура `cleanState` (авто для каждого теста): `POST {fake}/__fake__/reset` → `POST /api/__test__/reset` → ожидание `/health/ready` и прогрева каталога (`/api/offers/status.count > 0`).
-- Хелперы: `fake.seed(scenario)`, `fake.faults.add(...)`, `fake.faults.clear()`, `fake.calls()`, `fake.putStreamOffers(streamId, offers)` (правка «в Keitaro» в обход обёртки), `restartBackend()` (`docker compose -p $COMPOSE_PROJECT_NAME restart backend` через `child_process` + ожидание ready), `waitForReady()`.
+- Хелперы: `fake.state()` (снимок состояния fake), `fake.seed(scenario)`, `fake.faults.add(...)`, `fake.faults.clear()`, `fake.calls()`, `fake.putStreamOffers(streamId, offers)` (правка «в Keitaro» в обход обёртки), `restartBackend()` (`docker compose -p $COMPOSE_PROJECT_NAME restart backend` через `child_process` + ожидание ready), `waitForReady()`.
 - Окружение: `COMPOSE_PROJECT_NAME=ktt-e2e`, `APP_PORT=18080`, fake на `127.0.0.1:18090`, отдельный том — не пересекается с dev-стеком.
 - `make e2e`: `docker compose -f docker-compose.yml -f docker-compose.e2e.yml --profile fake up -d --build --wait` → `npx playwright test` (1 worker) → `down -v` (всегда, даже при падении). Переменная `E2E_GREP` передаётся в `--grep` (запуск отдельных сценариев: `make e2e E2E_GREP=scenario-2`).
 

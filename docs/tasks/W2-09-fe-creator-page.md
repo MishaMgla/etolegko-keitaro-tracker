@@ -36,7 +36,7 @@ frontend/src/features/creator/CreateCampaignPage.test.tsx
 
 - [ ] 1. Форма react-hook-form + zod (`name` trim ≥ 1, `geo` ≥ 1, `offer` обязателен); блок «Дополнительно» (Collapsible) с селектами из `useCatalog`, значения по умолчанию из `defaults`, подсказка, если по умолчанию пусто.
 - [ ] 2. Отправка `useCreateCampaign`; кнопка заблокирована и со спиннером во время запроса.
-- [ ] 3. Ошибки: 422 → `errors[].field` у полей (`geo.0` → поле гео); 502 → Alert с `detail`, кодом запроса, и, если есть, `context.campaign_id` + «откат выполнен / не выполнен» и `context.may_exist`.
+- [ ] 3. Ошибки: 422 → `errors[].field` у полей (`geo.0` → поле гео); 502 → Alert с `detail`, «Код: <8 символов>» и кнопкой копирования **полного** `request_id`, и, если есть, `context.campaign_id` + «откат выполнен / не выполнен» и `context.may_exist`.
 - [ ] 4. Успех: карточка с URL (CopyButton) и кнопкой «Открыть в редакторе» (`/campaigns/:id`).
 - [ ] 5. Адаптивность (одна колонка < 640 px), подписи полей, фокус на первом поле с ошибкой.
 - [ ] 6. Тесты, `verify`.
@@ -48,7 +48,7 @@ frontend/src/features/creator/CreateCampaignPage.test.tsx
 - 422 с `errors: [{field: "geo.0", …}]` → сообщение у поля гео, фокус на нём;
 - во время запроса кнопка `disabled`; двойной клик → один запрос (`callsTo("POST","/api/campaigns") === 1`);
 - успех → URL и ссылка на `/campaigns/<id>`;
-- 502 с `context.rolled_back=false` и `campaign_id` → в Alert ID кампании и «откат не выполнен»;
+- 502 с `context.rolled_back=false` и `campaign_id` → в Alert ID кампании и «откат не выполнен»; кнопка копирования кладёт в буфер полный `request_id` (мок `navigator.clipboard`);
 - значения по умолчанию из `GET /api/catalog` подставлены в «Дополнительно»; изменённый домен уходит в теле запроса.
 
 ## verify

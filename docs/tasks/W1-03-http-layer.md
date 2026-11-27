@@ -37,7 +37,7 @@ backend/tests/api/__init__.py
 
 - Не меняется: `install(app: FastAPI, settings: Settings) -> None`.
 - Обработчик `DomainError` со статусом ≥ 500 и необработанных исключений вызывает `app.services.system.record_error(...)` — сигнатура из W0-03, реализует W2-06; в тестах этой задачи она подменяется `monkeypatch`. Если `record_error` бросает исключение — ответ всё равно уходит, событие пишется в лог.
-- Использует `app.logging.sanitize` и `get_logger` (сигнатуры волны 0; реализация W1-02 может ещё не быть — тесты не зависят от маскирования).
+- Использует `app.logging.sanitize` и `get_logger` — рабочий минимум из W0-03 (полная реализация W1-02 может ещё не быть; тесты этой задачи не проверяют маскирование по значению).
 
 ## План
 
@@ -65,7 +65,7 @@ backend/tests/api/__init__.py
 ## verify
 
 ```bash verify
-(cd backend && uv run pytest tests/api/test_http_layer.py tests/test_contracts.py -q)
+(cd backend && uv run pytest tests/api/test_http_layer.py tests/test_app_contracts.py -q)
 (cd backend && uv run ruff check app tests && uv run mypy app)
 ```
 

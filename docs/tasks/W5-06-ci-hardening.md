@@ -45,10 +45,15 @@ Makefile
 
 ## verify
 
+Perf-тесты появляются в соседней задаче W5-05, поэтому `make perf` — проверка оркестратора на объединённом снимке волны.
+
 ```bash verify
 make coverage
-make perf
 for j in backend fake frontend types e2e docker; do grep -qE "^  $j:" .github/workflows/ci.yml; done
+```
+
+```bash verify-orchestrator
+make perf
 ```
 
 ## Критерии приёмки

@@ -53,7 +53,7 @@ def merge(local: Sequence[BindingState], remote: Sequence[RemoteOffer], offer_na
           normalize_pending: bool) -> MergeResult
 ```
 
-Шаги 1–5 из features.md: `disabled` из K перекрывает оба слоя (доля из K, pin снят); `needs_recompute` = отличия по членству/pin **или** выровненные пользователем доли (`D.share ≠ старая B.share` при неизменном членстве). Если `needs_recompute`, вызывающий сервис применяет `shares.recompute` к активным строкам черновика, иначе `share := base_share`. Каждая строка таблицы переходов — отдельный параметризованный тест.
+Шаги 1–5 из features.md: `disabled` из K перекрывает оба слоя (доля из K, pin снят); `needs_recompute` = отличия по членству/pin **или** `normalize_pending` (флаг потока, ставит «Выровнять доли»). Отличие доли черновика от базы само по себе намерением не считается. Если `needs_recompute`, вызывающий сервис применяет `shares.recompute` к активным строкам черновика, иначе `share := base_share`. Каждая строка таблицы переходов — отдельный параметризованный тест.
 
 ### `services/snapshot.py`
 
@@ -118,7 +118,7 @@ return views.stream(stream_id), notices
 
 ```
 async def fetch(campaign_id):
-    lock = locks.try_acquire(campaign_id)                       # занят → 409 sync_in_progress
+    lock = await locks.try_acquire(campaign_id)                 # занят → LockBusy → 409 sync_in_progress
     try:
         if кампании нет локально: k_campaign = await client.get_campaign(campaign_id)   # имя, alias; 404 → 404
         remote_streams = await client.list_streams(campaign_id)  # HTTP вне транзакции; 404 → кампания deleted_in_keitaro
@@ -151,7 +151,7 @@ async def fetch(campaign_id):
 
 ```
 async def push(stream_id, confirm_empty):
-    lock = locks.try_acquire(campaign_id)                        # занят → 409 push_in_progress
+    lock = await locks.try_acquire(campaign_id)                  # занят → LockBusy → 409 push_in_progress
     try:
         async with read_session(): pending = find_pending(stream_id)
         if pending: return await recover(pending)               # брошенная — сначала разобрать
@@ -166,7 +166,7 @@ async def push(stream_id, confirm_empty):
             try: raw = await client.get_stream(stream_id)
             except KeitaroNotFound: return finish(push, "failed", "stream_deleted", mark_stream_deleted=True)
             except KeitaroError as e: return finish(push, "failed", e.code)        # ничего не отправляли → 502
-            check_raw(raw) → finish(push, "failed", "stream_invalid") + 422
+            check_raw(raw) → finish(push, "failed", "stream_invalid", flag_stream=problems) + 409 stream_readonly
             k = as_set(raw.offers)
             if k == as_set(base): pass
             elif k == as_set(snap.offers): return await confirm(push)
@@ -208,7 +208,9 @@ async def recover(push):                                        # под уже 
 async def recheck(stream_id): lock → recover(find_pending(stream_id))
 ```
 
-- `finish(push, status, code, …)` — одна `write_tx`: статус, `error_code`, `error_context`, `finished_at`, `operation_log`.
+- `confirm(push_id, *, session=None)` и `finish(push_id, status, code, *, session=None, …)`: без `session` — открывают свою `write_tx`; с `session` — работают **внутри переданной** транзакции (так их вызывает `resolve_from_list` из транзакции Fetch, не открывая вторую `write_tx` под блокировкой писателя SQLite). `finish` пишет статус, `error_code`, `error_context`, `finished_at`, `operation_log`.
+- `resolve_from_list(session, stream, raw, push) -> ResolveOutcome` где `ResolveOutcome = Literal["confirmed", "failed", "conflict", "settling", "resend"]`; при `resend` Fetch выполняет повтор PUT **после** закрытия своей транзакции через `recovery.resend(push_id)`.
+- `apply_remote_streams(...) -> ApplyResult(notices: list[Notice], resend_push_ids: list[int])`.
 - «Брошенная» публикация: `pending` в БД, id нет в `in_flight_pushes` → `StreamView.push.outcome_unknown = true`, UI: «Публикация прервана — Проверить ещё раз».
 - При открытии карточки восстановление **не** запускается автоматически (OBS-6: F5 без вызовов Keitaro): его запускают «Проверить ещё раз», следующий Push или Fetch.
 

@@ -39,7 +39,7 @@ frontend/src/features/editor/OfferRow.test.tsx
 
 ## План
 
-- [ ] 1. `PushBar`: Push и «Отменить» активны при `dirty` и отсутствии `push`/`readonly_reason`/`share_sum_invalid`; при 0 активных офферов — `AlertDialog` «Трафик этого потока некуда будет отправлять», затем запрос с `confirm_empty: true`; спиннер и блокировка всех кнопок потока во время мутации; < 640 px — панель закреплена снизу.
+- [ ] 1. `PushBar`: Push активна при `dirty` и отсутствии `push`/`readonly_reason`/`share_sum_invalid`; «Отменить» активна при `dirty` и отсутствии `push`/`readonly_reason` (при неверной сумме отмена доступна); при 0 активных офферов — `AlertDialog` «Трафик этого потока некуда будет отправлять», затем запрос с `confirm_empty: true`; спиннер и блокировка всех кнопок потока во время мутации; < 640 px — панель закреплена снизу.
 - [ ] 2. `StreamBanners`: `push_conflict` → «Поток изменён в Keitaro» + «Получить потоки»; `push.settling_until` → «Проверяем публикацию» с обратным отсчётом, затем «Проверить ещё раз»; `push.outcome_unknown` → «Исход публикации неизвестен» / «Публикация прервана» + «Проверить ещё раз»; `readonly_reason` → текст по причине; `share_sum_invalid` → сумма и «Выровнять доли»; `last_push_error` → текст ошибки.
 - [ ] 3. Подсветка строки с `last_push_error.offer_id`.
 - [ ] 4. Toast ошибок: `detail` + «Код: <8 символов>» с кнопкой копирования полного `request_id`.
@@ -48,7 +48,7 @@ frontend/src/features/editor/OfferRow.test.tsx
 ## Тесты
 
 (MSW)
-- `PushBar.test.tsx`: белый → кнопки неактивны; жёлтый → Push активна; 0 активных → диалог, «Опубликовать» → запрос с `confirm_empty: true`, «Отмена» → запроса нет; во время мутации — все кнопки потока `disabled`; `share_sum_invalid` → Push неактивна.
+- `PushBar.test.tsx`: белый → кнопки неактивны; жёлтый → Push активна; жёлтый с `share_sum_invalid` → Push неактивна, «Отменить» активна; 0 активных → диалог, «Опубликовать» → запрос с `confirm_empty: true`, «Отмена» → запроса нет; во время мутации — все кнопки потока `disabled`; `share_sum_invalid` → Push неактивна.
 - `StreamBanners.test.tsx`: каждый баннер по своему флагу; обратный отсчёт уменьшается (fake timers) и сменяется кнопкой; «Проверить ещё раз» → POST recheck; «Получить потоки» → POST fetch.
 - Toast: ошибка 409 → текст и «Код: 3f2a1b9c»; кнопка копирует полный ID (мок `navigator.clipboard`).
 - `OfferRow`: строка с `offer_id` из `last_push_error` подсвечена и имеет текстовую пометку.

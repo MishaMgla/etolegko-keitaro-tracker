@@ -36,7 +36,7 @@ backend/tests/unit/test_keitaro_errors.py
 
 ## Контракт
 
-Сигнатуры методов и классов ошибок — из волны 0. Внешний наблюдатель вызова: `on_call(method, path_template, status, duration_ms, error)` — колбэк, который передаётся в конструктор (по умолчанию пишет лог, `meta.last_keitaro_call` через `app.queries.set_meta` в отдельной короткой `write_tx` и вызывает `metrics.observe_keitaro_call` — заглушка до W2-08).
+Сигнатуры методов и классов ошибок — из волны 0. Внешний наблюдатель вызова: `on_call(method, path_template, status, duration_ms, error)` — длительность в **миллисекундах**; перевод в секунды для метрики — в наблюдателе по умолчанию — колбэк, который передаётся в конструктор (по умолчанию пишет лог, `meta.last_keitaro_call` через `app.queries.set_meta` в отдельной короткой `write_tx` и вызывает `metrics.observe_keitaro_call` — заглушка до W2-08).
 
 ## План
 
@@ -63,12 +63,12 @@ backend/tests/unit/test_keitaro_errors.py
 - 5xx и `KeitaroProtocolError` на PUT → `may_have_applied=True`.
 - `test_get_retried_once_on_connect_error` — первый ConnectError, второй 200 → успех, 2 вызова.
 - `test_put_never_retried` — ConnectError на PUT → 1 вызов, ошибка.
-- `test_error_body_sanitized` — тело 406 содержит ключ → в логе `***`.
+- `test_error_body_passed_to_sanitize` — тело ошибки 406 передаётся в `app.logging.sanitize` до логирования (проверка вызова через `monkeypatch`; само маскирование по значению проверяет W4-07).
 
 ## verify
 
 ```bash verify
-(cd backend && uv run pytest tests/contract/test_client_fixtures.py tests/unit/test_keitaro_errors.py tests/test_contracts.py -q)
+(cd backend && uv run pytest tests/contract/test_client_fixtures.py tests/unit/test_keitaro_errors.py tests/test_app_contracts.py -q)
 (cd backend && uv run ruff check app tests && uv run mypy app)
 ```
 

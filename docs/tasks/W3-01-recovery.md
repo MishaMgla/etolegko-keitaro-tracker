@@ -35,7 +35,7 @@ backend/tests/integration/test_recovery_crash.py
 
 ## Контракт
 
-Сигнатуры из W0-03: `async recover(push_id) -> PushResult` (вызывается под уже взятой блокировкой кампании), `async recheck(stream_id) -> PushResult` (сам берёт блокировку), `async resolve_from_list(session, stream, raw: RawStream, push) -> ResolveOutcome` — применяет решение по уже полученным данным внутри транзакции Fetch и возвращает, нужен ли повтор PUT после транзакции (использует W4-01). Использует `publisher.confirm`, `publisher.finish`.
+Сигнатуры из W0-03: `async recover(push_id) -> PushResult` (под уже взятой блокировкой кампании), `async recheck(stream_id) -> PushResult` (сам берёт блокировку), `async resend(push_id) -> PushResult` (повтор того же снимка, под блокировкой), `async resolve_from_list(session, stream, raw: RawStream, push) -> ResolveOutcome` — решение по уже полученным данным **внутри транзакции Fetch**: `confirm`/`finish` вызываются с `session=` (без второй `write_tx`), при `resend` повтор выполняет Fetch после своей транзакции (W4-01). Успех восстановления → `PushResult.status = "recovered"`.
 
 ## План
 
@@ -46,12 +46,12 @@ backend/tests/integration/test_recovery_crash.py
 
 ## Тесты
 
-`tests/integration/test_recovery.py` (fake in-process с режимами сбоев, `clock`):
+`tests/integration/test_recovery.py` (fake in-process через `FaultInjectingTransport` из W0-04 — клиентские сбои без реального ожидания, `clock` для settle; `forwarded_count` считает реальные PUT):
 - `timeout_before` → Push → recheck до settle → 409 `push_settling` с `retry_after_seconds`; `clock.advance(31)` → recheck → повтор того же снимка, `put_count=2`, `confirmed`, в fake — снимок;
-- `delayed_apply` (`apply_after_seconds` меньше settle) → после settle recheck → K == снимок → `confirmed`, `put_count=1`;
+- `delayed_apply` → `release_delayed()` до истечения settle (запоздавший PUT применился) → `clock.advance(31)` → recheck → K == снимок → `confirmed` без повтора (`forwarded_count(PUT) == 1`);
 - `timeout_after_apply` → recover сразу видит K == снимок → `confirmed`;
 - `status_500_after_apply` → `confirmed`;
-- `close_connection` (без применения) → settle → повтор → `confirmed`;
+- `close_after_apply` → recover видит K == снимок → `confirmed`; `timeout_before` + `clock.advance(31)` → повтор → `confirmed`;
 - GET в recover недоступен (сбой fake на GET) → `outcome_unknown=True`, 409; любое действие редактора → 409 `push_in_progress`; после снятия сбоя recheck → `confirmed`;
 - recover видит 404 → поток `deleted_in_keitaro`, `failed` `stream_deleted`, событий `push` 0;
 - recover видит дубли / `state="weird"` / `schema="redirect"` → `conflict`, `readonly_reason`, событий `push` 0;
@@ -76,7 +76,7 @@ backend/tests/integration/test_recovery_crash.py
 - [ ] Изменены только файлы из «Владеет».
 - [ ] Повтор отправляет **ровно** сохранённый снимок, никогда не текущий черновик.
 - [ ] До истечения settle повтор невозможен; правки заблокированы, пока `pending`.
-- [ ] Ревью диффа `gpt-6.2-sol` проведено оркестратором (обязательный дебат по ветке «поздний PUT»).
+- [ ] [оркестратор] Ревью диффа `gpt-6.2-sol` проведено (обязательный дебат по ветке «поздний PUT»).
 
 ## Блокеры
 

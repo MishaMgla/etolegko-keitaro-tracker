@@ -96,7 +96,7 @@ grep -q '"msw"' frontend/package.json && grep -q '"openapi-typescript"' frontend
 Проверка установки с нуля (сеть нужна, запускает оркестратор):
 
 ```bash verify-orchestrator
-git clean -xfd -e .ralph && make setup && make lint && make test
+tmp="$(mktemp -d)" && git clone -q . "$tmp/c" && (cd "$tmp/c" && make setup && make lint && make test); rc=$?; rm -rf "$tmp"; exit $rc
 ```
 
 ## Критерии приёмки

@@ -32,7 +32,7 @@
 | W1-07 | Слияние Fetch (чистая функция) | L | `backend/app/services/merge.py`, `backend/tests/unit/test_merge.py` | ED-4 |
 | W1-08 | Снимок и решения публикации (чистые функции) | M | `backend/app/services/{snapshot,push_decision}.py`, `backend/tests/unit/test_snapshot.py`, `backend/tests/unit/test_push_decision.py` | ED-9, ED-10, ED-16 |
 | W1-09 | Блокировки кампаний | S | `backend/app/locks.py`, `backend/tests/unit/test_locks.py` | ED-9 |
-| W1-10 | Docker, compose, nginx | M | `backend/Dockerfile`, `frontend/Dockerfile`, `frontend/nginx.conf`, `docker-compose.yml`, `docker-compose.e2e.yml`, `scripts/check_compose.sh`, `backend/tests/test_deploy_config.py` | NFR-2, NFR-9, NFR-11 |
+| W1-10 | Docker, compose, nginx | M | `backend/Dockerfile`, `frontend/Dockerfile`, `frontend/nginx.conf`, `docker-compose.yml`, `docker-compose.e2e.yml`, `scripts/check_compose.sh`, `backend/tests/test_deploy_config.py`, раздел «Запуск» в `README.md` | NFR-2, NFR-9, NFR-11 |
 | W1-11 | Логгер фронта и ErrorBoundary | M | `frontend/src/lib/logger.ts`, `frontend/src/lib/logger.test.ts`, `frontend/src/components/ErrorBoundary.tsx`, `frontend/src/components/ErrorBoundary.test.tsx` | OBS-7 (клиент) |
 | W1-12 | Выбор стран и офферов | M | `frontend/src/features/creator/{GeoMultiSelect,OfferCombobox}.tsx`, их `*.test.tsx` | CR-1, CAT-1/2 (UI) |
 
@@ -74,7 +74,7 @@
 | W4-03 | Фронт: публикация и баннеры | L | `frontend/src/features/editor/{PushBar,StreamBanners}.tsx`, правки `StreamCard.tsx`, тесты | ED-9..16, SH-6 (UI), QA-2 |
 | W4-04 | Создаватор: отказы и гонки | M | `backend/tests/integration/test_creator_failures.py`, исправления `backend/app/services/creator.py` при необходимости | CR-4, CR-6 |
 | W4-05 | E2E: сценарий 1 | S | `e2e/tests/scenario-1.spec.ts` | CR-*, QA-1 |
-| W4-06 | Бэкап и восстановление | S | `scripts/backup.py`, цель `backup` в `Makefile`, `backend/tests/integration/test_backup.py` | NFR-12 |
+| W4-06 | Бэкап и восстановление | S | `scripts/backup.py`, цель `backup` в `Makefile`, `backend/Dockerfile` (копирование скрипта), `backend/tests/integration/test_backup.py` | NFR-12 |
 | W4-07 | Безопасность и NFR-проверки | M | `backend/tests/integration/test_no_secret_leak.py`, `backend/tests/test_nfr.py`, `scripts/check_proxy.sh` | OBS-4, SUB-7, NFR-1, NFR-5, NFR-9, NFR-11 |
 
 ## Волна 5 — сквозные сценарии и качество (параллельно)

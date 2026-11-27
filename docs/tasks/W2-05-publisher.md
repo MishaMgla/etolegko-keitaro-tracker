@@ -62,7 +62,7 @@ backend/tests/integration/test_publisher.py
 - PUT `ReadTimeout` → `ambiguous_at` установлен, вызван `recovery.recover` ровно один раз;
 - блокировка занята → 409 `push_in_progress`; брошенная `pending` → вызван `recovery.recover`, новая запись не создана;
 - сбой SQLite в `confirm` (инъекция) → запись осталась `pending`;
-- транзакции: ответ GET задержан барьером → параллельный `editor.add_offer` в другом потоке успешен, в этом потоке — 409 `push_in_progress`, ни одного `database is locked`.
+- транзакции: ответ GET задержан барьером → в это время независимая `write_tx` (прямая вставка строки в `stream_offers` **другого** потока через фабрику) завершается без ожидания и без `database is locked`; запись `pending` этого потока уже видна в отдельной `read_session` (T1 закрыта). Сценарий с настоящим `editor.add_offer` во время Push проверяет W4-02.
 
 ## verify
 
@@ -78,7 +78,7 @@ backend/tests/integration/test_publisher.py
 - [ ] Изменены только файлы из «Владеет».
 - [ ] Каждая попытка завершается определённым статусом либо передана в `recovery`; нет пути, оставляющего `pending` без `ambiguous_at` или причины.
 - [ ] HTTP вне транзакций; T1 закрыта до GET.
-- [ ] Ревью диффа `gpt-6.2-sol` проведено оркестратором.
+- [ ] [оркестратор] Ревью диффа `gpt-6.2-sol` проведено.
 
 ## Блокеры
 
