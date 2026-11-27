@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 1 |
 | Сложность | M |
 | Требования PRD | OBS-3, QA-3, NFR-4 |
@@ -40,12 +40,12 @@ backend/tests/unit/test_keitaro_errors.py
 
 ## План
 
-- [ ] 1. Фикстуры уже в `tests/fixtures/keitaro/` (W0-04).
-- [ ] 2. Конструктор: `httpx.AsyncClient(base_url, headers={Api-Key, Accept}, timeout=Timeout(t, connect=5))`; прокидывание `X-Request-ID` из `structlog.contextvars`.
-- [ ] 3. Общий `_request(method, path, path_template, json=None)`: повтор один раз только для GET при `ConnectError`/`ConnectTimeout`; маппинг исключений и кодов по таблице; разбор `{"error": ...}`; извлечение `offer_id` из «offer N does not exist».
-- [ ] 4. Все методы с парсингом в схемы (`extra="ignore"`), payload'ы — точно как в `payloads.md`.
-- [ ] 5. Колбэк `on_call`, тела ошибок — через `sanitize`.
-- [ ] 6. Тесты, `verify`.
+- [x] 1. Фикстуры уже в `tests/fixtures/keitaro/` (W0-04).
+- [x] 2. Конструктор: `httpx.AsyncClient(base_url, headers={Api-Key, Accept}, timeout=Timeout(t, connect=5))`; прокидывание `X-Request-ID` из `structlog.contextvars`.
+- [x] 3. Общий `_request(method, path, path_template, json=None)`: повтор один раз только для GET при `ConnectError`/`ConnectTimeout`; маппинг исключений и кодов по таблице; разбор `{"error": ...}`; извлечение `offer_id` из «offer N does not exist».
+- [x] 4. Все методы с парсингом в схемы (`extra="ignore"`), payload'ы — точно как в `payloads.md`.
+- [x] 5. Колбэк `on_call`, тела ошибок — через `sanitize`.
+- [x] 6. Тесты, `verify`.
 
 ## Тесты
 
@@ -74,11 +74,11 @@ backend/tests/unit/test_keitaro_errors.py
 
 ## Критерии приёмки
 
-- [ ] Все тесты из «Тесты» существуют и проходят.
-- [ ] `verify` проходит целиком.
-- [ ] Изменены только файлы из «Владеет».
-- [ ] Изменяющие запросы не повторяются ни при какой ошибке.
-- [ ] Ни один тест не обращается к сети (pytest-socket не отключён).
+- [x] Все тесты из «Тесты» существуют и проходят.
+- [x] `verify` проходит целиком.
+- [x] Изменены только файлы из «Владеет».
+- [x] Изменяющие запросы не повторяются ни при какой ошибке.
+- [x] Ни один тест не обращается к сети (pytest-socket не отключён).
 
 ## Блокеры
 
@@ -86,4 +86,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+итерация 1: реализован клиент (`_request`, все методы, наблюдатель по умолчанию), написаны контрактные тесты и тесты ошибок, `verify` и весь набор бэкенда (588) проходят; дальше — приёмка.
