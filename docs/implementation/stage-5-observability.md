@@ -5,7 +5,7 @@
 **Готово, когда:** сценарий 4 проходит через UI «Системы»; тесты лимитов и метрик зелёные.
 
 ## T5.1 Приём ошибок фронта (`POST /api/client-logs`)
-- По [07-observability.md](07-observability.md#приём-ошибок-фронта-post-apiclient-logs): лимит 64 КБ, rate limit за nginx, обрезка, санитайзер, upsert по fingerprint.
+- По [07-observability.md](07-observability.md#приём-ошибок-фронта-post-apiclient-logs): лимит 64 КБ, rate limit по IP клиента (uvicorn proxy headers), обрезка, санитайзер, отдельная строка на каждое вхождение.
 - **Тесты:** 65 КБ → 413; 61-й запрос в минуту → 429 (в том числе через nginx в e2e-окружении); поддельный `X-Forwarded-For` от клиента не меняет IP для лимита; секрет в `message` вырезан; каждая запись — отдельная строка со своим `request_id`.
 
 ## T5.2 Логгер фронта (`src/lib/logger.ts`)
