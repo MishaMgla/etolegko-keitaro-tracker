@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 0 (после W0-01) |
 | Сложность | L (исполнитель Sonnet или оркестратор; ревью gpt-6.2-sol) |
 | Требования PRD | контракт для всех; DEV-1 (профили) |
@@ -63,7 +63,7 @@ backend/tests/integration/__init__.py
 
 ## План
 
-- [ ] 1. `config.py` (профили, URL по умолчанию, ключ ≥ 8, `allowed_origins` от `APP_PORT`, `secret_values`), `clock.py`.
+- [x] 1. `config.py` (профили, URL по умолчанию, ключ ≥ 8, `allowed_origins` от `APP_PORT`, `secret_values`), `clock.py`.
 - [ ] 2. `db_types.UTCDateTime`, `models.py` со всеми колонками, `NOT NULL`, именованными CHECK, индексами, частичным `ux_pushes_pending` (`sqlite_where`).
 - [ ] 3. Alembic (async `env.py`, `render_as_batch=True`, URL из `Settings`), миграция `0001_initial`.
 - [ ] 4. `db.py` — рабочий минимум с итоговыми сигнатурами.
@@ -100,4 +100,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+- итерация 1: пункт 1 — `config.py`, `clock.py`, тесты (`override_settings(settings)` — контекстный менеджер, `.env` модуль сам не читает); дальше пункт 2.
