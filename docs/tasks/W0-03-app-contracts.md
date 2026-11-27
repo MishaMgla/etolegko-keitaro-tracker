@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 0 (после W0-02) |
 | Сложность | L (исполнитель Sonnet или оркестратор; ревью gpt-6.2-sol) |
 | Требования PRD | контракт для всех |
@@ -79,11 +79,11 @@ backend/tests/test_app_contracts.py
 
 ## План
 
-- [ ] 1. `api/schemas.py` — все модели запросов и ответов, `ErrorResponse`.
-- [ ] 2. Роутеры-заглушки, `deps.py` (доступ к клиенту, настройкам, request_id).
-- [ ] 3. `keitaro/` — схемы ответов по фикстурам, иерархия ошибок (с `may_have_applied`), класс клиента с сигнатурами.
-- [ ] 4. `services/*`, `locks.py`, `logging.py`, `observability.py`, `metrics.py`, `sentry.py` — сигнатуры, dataclass, заглушки.
-- [ ] 5. `main.py` со всеми хуками.
+- [x] 1. `api/schemas.py` — все модели запросов и ответов, `ErrorResponse`.
+- [x] 2. Роутеры-заглушки, `deps.py` (доступ к клиенту, настройкам, request_id).
+- [x] 3. `keitaro/` — схемы ответов по фикстурам, иерархия ошибок (с `may_have_applied`), класс клиента с сигнатурами.
+- [x] 4. `services/*`, `locks.py`, `logging.py`, `observability.py`, `metrics.py`, `sentry.py` — сигнатуры, dataclass, заглушки.
+- [x] 5. `main.py` со всеми хуками.
 - [ ] 6. `scripts/gen_types.sh`, `make types`, `schema.d.ts`, джоба CI `types` (`make types && git diff --exit-code frontend/src/api/schema.d.ts`).
 - [ ] 7. Тесты, `verify`.
 
@@ -124,4 +124,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+- итерация 1: пункты 1–5 — схемы API, роутеры-заглушки, клиент Keitaro, сигнатуры сервисов, `main.py`, тесты контракта; дальше пункты 6–7.
