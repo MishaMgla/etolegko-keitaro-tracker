@@ -2,6 +2,8 @@
 
 import asyncio
 from collections import Counter
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from app.errors import LockBusy
 
@@ -41,6 +43,28 @@ class CampaignLocks:
     def release(self, campaign_id: int) -> None:
         """Освободить захваченный замок; вызывается в `finally` тем, кто его захватил."""
         self._locks[campaign_id].release()
+
+    @asynccontextmanager
+    async def holding(self, campaign_id: int) -> AsyncIterator[asyncio.Lock]:
+        """`try_acquire` на время блока; `LockBusy` возникает на входе, до выполнения блока."""
+        lock = await self.try_acquire(campaign_id)
+        try:
+            yield lock
+        finally:
+            self.release(campaign_id)
+
+    @asynccontextmanager
+    async def holding_wait(
+        self,
+        campaign_id: int,
+        timeout: float,  # noqa: ASYNC109
+    ) -> AsyncIterator[asyncio.Lock]:
+        """`acquire_wait` на время блока; `timeout` ограничивает только ожидание, не сам блок."""
+        lock = await self.acquire_wait(campaign_id, timeout)
+        try:
+            yield lock
+        finally:
+            self.release(campaign_id)
 
 
 campaign_locks = CampaignLocks()

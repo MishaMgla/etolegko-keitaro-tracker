@@ -180,6 +180,86 @@ async def test_parallel_try_acquire_has_single_winner(locks: CampaignLocks) -> N
     assert sum(isinstance(result, LockBusy) for result in results) == 99
 
 
+async def test_holding_locks_for_the_block_only(locks: CampaignLocks) -> None:
+    async with locks.holding(1) as lock:
+        assert lock.locked()
+        with pytest.raises(LockBusy):
+            await locks.try_acquire(1)
+
+    assert not lock.locked()
+
+
+async def test_holding_wait_waits_and_releases(locks: CampaignLocks) -> None:
+    lock = await locks.try_acquire(1)
+    entered = asyncio.Event()
+
+    async def hold() -> None:
+        async with locks.holding_wait(1, 5) as held:
+            assert held is lock
+            assert held.locked()
+            entered.set()
+
+    task = asyncio.create_task(hold())
+    await asyncio.sleep(0)
+    assert not entered.is_set()
+
+    locks.release(1)
+    await task
+
+    assert entered.is_set()
+    assert not lock.locked()
+
+
+async def test_holding_wait_timeout_does_not_limit_the_block(locks: CampaignLocks) -> None:
+    async with locks.holding_wait(1, 0.01) as lock:
+        await asyncio.sleep(0.05)
+        assert lock.locked()
+
+    assert not lock.locked()
+
+
+@pytest.mark.parametrize("wait", [False, True])
+async def test_context_manager_releases_on_error(locks: CampaignLocks, wait: bool) -> None:
+    manager = locks.holding_wait(1, 1) if wait else locks.holding(1)
+
+    with pytest.raises(ValueError, match="boom"):
+        async with manager:
+            raise ValueError("boom")
+
+    assert run_without_yield(locks.try_acquire(1)).locked()
+
+
+@pytest.mark.parametrize("wait", [False, True])
+async def test_context_manager_releases_on_cancel(locks: CampaignLocks, wait: bool) -> None:
+    entered = asyncio.Event()
+
+    async def hold_forever() -> None:
+        async with locks.holding_wait(1, 1) if wait else locks.holding(1):
+            entered.set()
+            await asyncio.Event().wait()
+
+    task = asyncio.create_task(hold_forever())
+    await entered.wait()
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert run_without_yield(locks.try_acquire(1)).locked()
+
+
+@pytest.mark.parametrize("wait", [False, True])
+async def test_busy_context_manager_skips_block_and_keeps_owner(locks: CampaignLocks, wait: bool) -> None:
+    lock = await locks.try_acquire(1)
+    manager = locks.holding_wait(1, 0) if wait else locks.holding(1)
+
+    with pytest.raises(LockBusy):
+        async with manager:
+            pytest.fail("блок не должен выполняться")
+
+    assert lock.locked()
+
+
 def test_in_flight_pushes_add_and_remove(locks: CampaignLocks) -> None:
     assert locks.in_flight_pushes == set()
 
