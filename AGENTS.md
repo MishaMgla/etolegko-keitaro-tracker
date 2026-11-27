@@ -15,6 +15,7 @@
 
 | Если задача про… | Открой |
 |---|---|
+| **Что строим: требования с ID, приоритеты, план по дням, приёмка** | [docs/prd/](docs/prd/README.md) |
 | Требования, что именно просили, скриншоты | [docs/spec/](docs/spec/README.md) |
 | Эндпоинты Keitaro, форматы payload, эмулятор | [docs/keitaro-api/](docs/keitaro-api/README.md) |
 | План работ, архитектуру, этапы, открытые вопросы | [docs/plan/](docs/plan/README.md) |
