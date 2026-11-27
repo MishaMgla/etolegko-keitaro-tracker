@@ -1,0 +1,99 @@
+# Запуск проекта: `docker compose up` (эмулятор Keitaro) или с профилем fake — см. README, «Запуск».
+# Переменные подставляются из окружения и .env в корне; описание — docs/implementation/00-conventions.md.
+# Пустое значение переменной бэкенд считает незаданным и берёт своё значение по умолчанию.
+
+services:
+  # Единственная точка входа: nginx раздаёт фронт и проксирует /api, /health, /metrics на backend.
+  app:
+    build:
+      context: ./frontend
+      args:
+        VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
+    ports:
+      # Только локальный интерфейс: авторизации у приложения нет.
+      - "127.0.0.1:${APP_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+        # nginx запоминает адрес backend при старте: перезапуск бэкенда через compose перезапускает и его.
+        restart: true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    restart: unless-stopped
+
+  # Наружу не публикуется. Команда запуска (миграции и один процесс uvicorn) — в backend/Dockerfile.
+  backend:
+    build:
+      context: ./backend
+    environment:
+      KEITARO_PROFILE: ${KEITARO_PROFILE:-emulator}
+      # Явное значение важнее. Если пусто: для fake берётся FAKE_KEITARO_BASE_URL (см. CMD образа),
+      # для emulator — адрес эмулятора из настроек бэкенда.
+      KEITARO_BASE_URL: ${KEITARO_BASE_URL:-}
+      FAKE_KEITARO_BASE_URL: http://fake-keitaro:8090/admin_api/v1
+      KEITARO_API_KEY: ${KEITARO_API_KEY:-}
+      KEITARO_TIMEOUT_SECONDS: ${KEITARO_TIMEOUT_SECONDS:-}
+      PUSH_SETTLE_SECONDS: ${PUSH_SETTLE_SECONDS:-}
+      OFFERS_CACHE_TTL_SECONDS: ${OFFERS_CACHE_TTL_SECONDS:-}
+      CAMPAIGNS_LIST_TTL_SECONDS: ${CAMPAIGNS_LIST_TTL_SECONDS:-}
+      # Путь внутри контейнера; DATA_DIR из .env относится только к локальному запуску.
+      DATA_DIR: /app/data
+      # APP_PORT нужен и бэкенду: из него вычисляются разрешённые Origin.
+      APP_PORT: ${APP_PORT:-8080}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      # X-Forwarded-For принимается только из внутренней сети проекта, то есть от nginx.
+      # Значение всегда равно подсети ниже; FORWARDED_ALLOW_IPS из .env здесь не используется.
+      FORWARDED_ALLOW_IPS: ${DOCKER_SUBNET:-10.213.57.0/24}
+      LOG_LEVEL: ${LOG_LEVEL:-}
+      LOG_FORMAT: ${LOG_FORMAT:-}
+      LOG_FILE_ENABLED: ${LOG_FILE_ENABLED:-}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
+    volumes:
+      - app-data:/app/data
+    depends_on:
+      # Без профиля fake сервиса нет, и зависимость пропускается.
+      fake-keitaro:
+        condition: service_healthy
+        required: false
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  # Локальный эмулятор Keitaro; только в профиле fake и только во внутренней сети.
+  fake-keitaro:
+    profiles: ["fake"]
+    build:
+      context: ./fake_keitaro
+    healthcheck:
+      # Проверяется только открытый порт: эндпоинты /__fake__/* в обычном режиме выключены.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import socket; socket.create_connection(('127.0.0.1', 8090), timeout=3).close()"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+networks:
+  default:
+    ipam:
+      config:
+        # Подсеть вне стандартных пулов Docker. Если она занята, задайте другую через DOCKER_SUBNET.
+        - subnet: ${DOCKER_SUBNET:-10.213.57.0/24}
+
+volumes:
+  app-data:
