@@ -44,7 +44,7 @@ frontend/src/components/ErrorBoundary.test.tsx
 - [x] 2. Флаш каждые 2 с и при `visibilitychange=hidden` (`sendBeacon`, если есть); пачка ≤ 20 записей и ≤ 48 КБ JSON.
 - [x] 3. Ошибка отправки → пачка отбрасывается, без `report`; в dev — `console.warn`.
 - [x] 4. `initLogger`: `window.onerror`, `unhandledrejection`.
-- [ ] 5. `ErrorBoundary`: экран «Что-то пошло не так», кнопка «Перезагрузить», код последнего запроса (`lastRequestId()`), `report()` в `componentDidCatch`.
+- [x] 5. `ErrorBoundary`: экран «Что-то пошло не так», кнопка «Перезагрузить», код последнего запроса (`lastRequestId()`), `report()` в `componentDidCatch`.
 - [ ] 6. Тесты (fake timers + MSW), `verify`.
 
 ## Тесты
@@ -82,3 +82,4 @@ _(пусто)_
 ## Журнал
 
 - итерация 1: пункты 1–4 — `logger.ts` и `logger.test.ts` (поле осталось `request_id`, как в сигнатуре волны 0 и в `client.ts`, а не `requestId` из «Контракта»); дальше `ErrorBoundary`.
+- итерация 1: пункт 5 — `ErrorBoundary.tsx` и его тесты; дальше общий прогон `verify`.
