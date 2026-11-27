@@ -88,6 +88,7 @@ KOfferBinding: offer_id, share, state ("active" | "disabled")
 | `timeout_after_apply` | Изменение применяется, ответ задерживается дольше таймаута |
 | `status_500` / `status_502` | Ответ ошибкой без применения |
 | `status_500_after_apply` | Применить и ответить 500 |
+| `delayed_apply` | Ответ задерживается дольше таймаута клиента, изменение применяется **позже** (через `apply_after_seconds`, по умолчанию 15 с) — проверка позднего применения PUT |
 | `status_406_offer` | Ответить 406 «offers: offer N does not exist» для первого оффера из тела запроса (проверка подсветки на валидном ID) |
 
 Ветку «запрос не ушёл» (`ConnectError` до отправки) HTTP-сервер воспроизвести не может — она проверяется в тестах бэкенда через `httpx.MockTransport`/respx. Сбой commit SQLite проверяется точкой инъекции в бэкенде (только в тестах, через dependency override).

@@ -11,7 +11,7 @@
 ## Логи бэкенда
 
 - **structlog**, вывод в stdout. `LOG_FORMAT=console` — цветной и читаемый для разработки, `json` — по строке JSON на событие, для Docker и сбора логов. Уровень задаётся `LOG_LEVEL`.
-- Дополнительно — файл `data/logs/app.log` с ротацией (10 МБ × 5 файлов), всегда в JSON.
+- Дополнительно — файл `data/<profile>/logs/app.log` с ротацией (10 МБ × 5 файлов), всегда в JSON.
 - Логи uvicorn и SQLAlchemy перенаправлены в тот же structlog, чтобы был один формат.
 
 **Что пишется:**
@@ -57,7 +57,7 @@
 - стандартные HTTP: количество, длительность, коды по эндпоинтам;
 - `keitaro_requests_total{method, path_template, status}` и `keitaro_request_duration_seconds`;
 - во всех метриках путь — **шаблон** (`/streams/{id}`), без конкретных ID, чтобы не плодить серии;
-- `editor_push_total{result=ok|conflict|error|timeout_recovered}`;
+- `editor_push_total{result=ok|conflict|failed|recovered|outcome_unknown}`;
 - `campaign_create_total{result=ok|rolled_back|rollback_failed}`;
 - `frontend_errors_total`.
 

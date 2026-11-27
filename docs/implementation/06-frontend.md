@@ -20,7 +20,7 @@ button, input, label, form, command, popover, badge, table, card, dialog, alert,
 
 - `CreateCampaignPage` — react-hook-form + zod: `name` (trim, min 1), `geo` (min 1), `offer` (обязателен), `domain_id/group_id/traffic_source_id` (в `Collapsible` «Дополнительно», значения по умолчанию из `GET /api/catalog`).
 - `GeoMultiSelect` — Command + Popover, список стран ISO 3166-1 alpha-2 со статическими названиями (`lib/countries.ts`), выбранные как Badge с крестиком; ввод «au» находит Австралию по коду и названию.
-- `OfferCombobox` — Command + Popover; запросы `GET /api/offers?q=` с debounce 250 мс; показывает `ID · название · страны`; поддерживает `excludeStreamId`. Под списком — время синхронизации каталога и кнопка «Обновить каталог» (`POST /api/offers/refresh`, CAT-1).
+- `OfferCombobox` — Command + Popover; запросы `GET /api/offers?q=` с debounce 250 мс; показывает `ID · название · страны`; поддерживает `excludeStreamId`. Под списком — время синхронизации каталога (`GET /api/offers/status`) и кнопка «Обновить каталог» (`POST /api/offers/refresh`, CAT-1).
 - Кнопка «Создать» блокируется на время мутации (`isPending`); ошибки 422 раскладываются по полям из `errors[]`; 502 — Alert с `detail`, кодом запроса и, если есть, `context.campaign_id` + `rolled_back`.
 - Успех: карточка с URL (CopyButton) и кнопкой «Открыть в редакторе».
 
@@ -67,6 +67,8 @@ vitest + Testing Library + MSW:
 - `OfferRow`: состояния active/removed/disabled/none, доступность кнопок, подпись «33 → 25».
 - `StreamCard`: белый → Push/Cancel неактивны; жёлтый → «Есть изменения: N»; баннеры по флагам; диалог пустого Push.
 - `api/client`: разбор формата ошибки, request_id в заголовке.
+- Toast ошибки: показывает `detail` и «Код: <8 символов>», кнопка копирует полный `request_id`.
+- Баннер `push_settling` с обратным отсчётом.
 - `logger`: дедупликация, деление пачки по 48 КБ, 429 не ставится в очередь.
 
 ## Адаптивность и доступность (UX-1, UX-2)

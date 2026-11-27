@@ -11,9 +11,9 @@
 - **DoD:** `make setup && make lint && make test` с нуля.
 
 ## T1.2 Конфиг и профили (`app/config.py`)
-- `Settings` (pydantic-settings) со всеми переменными; вычисляемые `db_path`, `log_dir` от `DATA_DIR/KEITARO_PROFILE`; валидация: `KEITARO_PROFILE ∈ {emulator, fake}`, ключ непустой, URL валиден.
+- `Settings` (pydantic-settings) со всеми переменными; вычисляемые `db_path`, `log_dir` от `DATA_DIR/KEITARO_PROFILE`; валидация: `KEITARO_PROFILE ∈ {emulator, fake}`, ключ не короче 8 символов, URL валиден; URL по умолчанию зависит от профиля.
 - Множество `secret_values` для санитайзера.
-- **Тесты:** профили дают разные пути; пустой ключ → ошибка запуска с понятным текстом.
+- **Тесты:** профили дают разные пути и URL по умолчанию; ключ короче 8 символов → ошибка запуска с понятным текстом.
 
 ## T1.3 БД и миграция `0001_initial`
 - `app/db.py`: `read_engine` (BEGIN) и `write_engine` (BEGIN IMMEDIATE), PRAGMA на connect, `read_session()` и `write_tx()` — короткие сессии; `UTCDateTime` с `ValueError` и фиксированным форматом.
@@ -50,7 +50,8 @@
 
 ## T1.9 Health и системный минимум
 - `/health`, `/health/ready` (ревизия Alembic = head), `meta.last_keitaro_call` в ответе.
-- **Тесты:** ready → 503 на БД со старой ревизией (OBS-5); `/health`, `/health/ready` не вызывают Keitaro (счётчик respx = 0, OBS-6).
+- Минимальный `GET /api/system/status` (`version`, `profile`, `keitaro_base_url`, `db`, `migration_revision`, `last_keitaro_call`) — нужен индикатору профиля во фронте; счётчики ошибок добавляются в T5.5.
+- **Тесты:** ready → 503 на БД со старой ревизией (OBS-5); `/health`, `/health/ready`, `/api/system/status` не вызывают Keitaro (счётчик respx = 0, OBS-6).
 
 ## T1.10 Каркас фронта
 - Роутинг, `Layout`, `ErrorBoundary`, `Toaster`, API-клиент с `X-Request-ID` и `ApiError`, TanStack Query с глобальными настройками, страницы-заглушки, индикатор профиля.
@@ -64,7 +65,13 @@
 - **Проверка:** `docker compose up` и `KEITARO_PROFILE=fake docker compose --profile fake up` на чистом клоне; `docker compose ps` — healthy; с хоста недоступен порт backend.
 
 ## T1.12 CI (`.github/workflows/ci.yml`)
-- Джобы: `backend` (uv sync, ruff, mypy, pytest с покрытием, отчёт), `fake` (pytest), `frontend` (npm ci, eslint, prettier --check, tsc, vitest), `e2e` (сборка compose с профилем fake, Playwright; на этом этапе — smoke «страница открывается»), `docker` (сборка образов).
+- Джобы:
+  - `backend`: `uv sync` → ruff, mypy → pytest **без внешней сети** (`pytest-socket`: `--disable-socket --allow-hosts=127.0.0.1,localhost`) с покрытием; пороги: `services/` ≥ 80% (`coverage report --include='app/services/*' --fail-under=80`), `services/shares.py` = 100%; perf-тесты исключены (`-m 'not perf'`) и идут отдельным шагом `pytest -m perf`;
+  - `types`: поднять бэкенд → `make types` → `git diff --exit-code frontend/src/api/schema.d.ts`;
+  - `fake`: pytest;
+  - `frontend`: npm ci, eslint, prettier --check, tsc, vitest;
+  - `e2e`: сборка образов (с сетью) → `docker compose -f docker-compose.yml -f docker-compose.e2e.yml --profile fake up -d` → ожидание `/health/ready` и прогрева каталога → `npx playwright install --with-deps chromium` → Playwright (1 worker); трассировки в артефакты при падении; на этом этапе — smoke «страница открывается»;
+  - `docker`: сборка образов.
 - Кэш uv и npm. Секретов в CI нет.
 - **DoD:** все джобы зелёные на PR этапа 1.
 

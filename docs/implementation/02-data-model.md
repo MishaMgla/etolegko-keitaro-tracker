@@ -72,6 +72,8 @@
 | type | TEXT | NOT NULL |
 | keitaro_state | TEXT | NOT NULL |
 | has_duplicates | BOOLEAN | NOT NULL, default 0 |
+| invalid_remote_state | BOOLEAN | NOT NULL, default 0 — неизвестный `state` или `schema ≠ landings` у бывшего офферного потока |
+| normalize_pending | BOOLEAN | NOT NULL, default 0 — пользователь нажал «Выровнять»; снимается Cancel и подтверждённым Push |
 | deleted_in_keitaro | BOOLEAN | NOT NULL, default 0 |
 | fetched_at | UTCDateTime | NOT NULL |
 | last_pushed_at | UTCDateTime | NULL |
@@ -108,6 +110,8 @@
 | status | TEXT | CHECK IN (`pending`,`confirmed`,`failed`,`conflict`) |
 | snapshot | JSON | NOT NULL — `{"offers":[{"offer_id","state","share"}], "removed":[offer_id], "pins":{offer_id: bool}, "pin_only": bool}` |
 | outcome_unknown | BOOLEAN | NOT NULL, default 0 |
+| ambiguous_at | UTCDateTime | NULL — время неоднозначного PUT (или обнаружения брошенной публикации); отсчёт `PUSH_SETTLE_SECONDS` |
+| put_count | INTEGER | NOT NULL, default 0 — сколько PUT отправлено по этой попытке (для тестов «ровно один повтор») |
 | error_code | TEXT | NULL (`push_conflict`, `stream_deleted`, `offer_rejected`, `keitaro_unavailable`, …) |
 | error_detail | TEXT | NULL (санитизированный) |
 | error_context | JSON | NULL (`{"offer_id": 18002}` — для подсветки после перезагрузки) |

@@ -11,7 +11,7 @@
 
 ## T2.2 Создаватор — бэкенд (`services/creator.py`, `POST /api/campaigns`)
 - Валидация CR-2 (Pydantic + список ISO-кодов в `app/countries.py`), payload'ы CR-3, откат CR-4, сохранение CR-6 через общую функцию применения потоков (T2.4).
-- **Тесты (respx):** payload'ы точно совпадают с проверенными; переданные `*_id` уходят в Keitaro (CR-1); 422 на каждый неверный ввод с `errors[].field`; нормализация гео; падение Flow 1 / Flow 2 / сохранения → DELETE вызван, `context.step`; падение DELETE → `rolled_back=false`, запись в `operation_log`; недоступная БД при записи `operation_log` → строка в stdout; таймаут `create_campaign` → 502 с `context.may_exist=true`, DELETE не вызывается; после успеха `GET /api/campaigns/{id}` — ноль вызовов Keitaro (CR-6).
+- **Тесты (respx):** payload'ы точно совпадают с проверенными; переданные `*_id` уходят в Keitaro (CR-1); 422 на каждый неверный ввод с `errors[].field`; нормализация гео; падение Flow 1 / Flow 2 / сохранения → DELETE вызван, `context.step`; падение DELETE → `rolled_back=false`, запись в `operation_log`; недоступная БД при записи `operation_log` → строка в stdout; таймаут `create_campaign` → 502 с `context.may_exist=true`, DELETE не вызывается; после успеха `GET /api/campaigns/{id}` — ноль вызовов Keitaro (CR-6); **гонка Create vs карточка**: ответ `create_campaign` задержан, карточка новой кампании успевает взять блокировку и импортировать её частично → Create дожидается блокировки, создаёт потоки и сохраняет итог; при сбое потоков после такого импорта — DELETE в Keitaro и удаление локальных строк.
 
 ## T2.3 Слияние (`services/merge.py`)
 - Чистая функция по [05-editor-engine.md](05-editor-engine.md#servicesmergepy) и таблице переходов features.md.
@@ -20,7 +20,7 @@
 ## T2.4 Fetch (`services/sync.py`, `POST /api/campaigns/{id}/fetch`, авто-Fetch)
 - HTTP вне транзакции, применение под блокировкой кампании в `write_tx`; удалённые потоки и кампания; **разрешение брошенной публикации по полученному списку до слияния**; проверка сырого ответа на дубли и неизвестный state; события `external_change`.
 - `GET /api/campaigns/{id}`: если `synced=false` → Fetch (ED-3); если кампании нет локально, сначала `get_campaign` (404 → 404).
-- **Тесты (интеграционные, respx):** ED-3 (неизвестная кампания → один `list_streams`); ED-4 — сценарии таблицы через полный цикл БД; контрпример с итоговым черновиком `B50/C50` и Cancel → база; повторный Fetch — ноль событий; **запоздалый Fetch**: пока Push держит блокировку, Fetch сразу получает 409 `sync_in_progress`; после Push Fetch применяет свежий ответ; брошенная `pending` (K == снимок) → Fetch подтверждает публикацию и одно событие `push`, затем сливает; `disabled` из K перекрывает локальный Remove; выровненные доли переживают Fetch; 404 кампании → `deleted_in_keitaro`; **Create vs карточка**: пока Create держит блокировку кампании, открытие её карточки → 409, после отката кампании нет.
+- **Тесты (интеграционные, respx):** ED-3 (неизвестная кампания → один `list_streams`); ED-4 — сценарии таблицы через полный цикл БД; контрпример с итоговым черновиком `B50/C50` и Cancel → база; повторный Fetch — ноль событий; занятая блокировка кампании (управляемая заглушка) → Fetch и авто-Fetch карточки сразу получают 409 `sync_in_progress`; `disabled` из K перекрывает локальный Remove; **«совпавший Add»** → белый `60/30/10`; «Выровнять переживает Fetch» (флаг `normalize_pending` ставится вручную в тестовых данных — сама кнопка появляется в T3.1); 404 кампании → `deleted_in_keitaro`. Сценарии с участием Push (брошенная публикация, Fetch во время Push) — в T4.2.
 
 ## T2.5 Список кампаний (`GET /api/campaigns`)
 - `refresh=auto|force`, TTL, пометка пропавших `deleted_in_keitaro`, флаги `created_via_wrapper` и `synced` (ED-1); при 502 — кэш со `stale: true`.
@@ -28,7 +28,7 @@
 
 ## T2.6 Представления (`services/views.py`)
 - `CampaignView`, `StreamView`, `OfferRow` по [03-backend-api.md](03-backend-api.md#модели-ответа): `is_offer_stream`, `dirty`, `changes_count`, `changed.*`, `share_sum_invalid`, `readonly_reason`, `push`, `in_catalog`.
-- **Тесты:** каждый флаг на подготовленных данных; не офферный поток без `offers`.
+- **Тесты:** каждый флаг на подготовленных данных; не офферный поток → `offers: []`, `is_offer_stream: false`; **впервые импортированный пустой `landings`** → `is_offer_stream: true`, таблица (пустая).
 
 ## T2.7 Фронт: создаватор
 - `CreateCampaignPage`, `GeoMultiSelect`, `OfferCombobox`, `lib/countries.ts` по [06-frontend.md](06-frontend.md#создаватор-featurescreator).
@@ -38,7 +38,9 @@
 - `CampaignsPage` (таблица, флаги, «Обновить»), `CampaignPage` с `StreamCard` в режиме просмотра (офферный — таблица, не офферный — строка), кнопка «Получить потоки».
 - **Тесты:** не офферный поток без таблицы; офферный без активных — таблица с архивом.
 
-## T2.9 E2E: сценарий 1 (на fake)
+## T2.9 E2E-инфраструктура и сценарий 1 (на fake)
+- `docker-compose.e2e.yml` (override): публикует fake на `127.0.0.1:8090` для управления из Playwright, `FAKE_CONTROL_ENABLED=true`, `E2E_MODE=true` у бэкенда.
+- Playwright: 1 worker; fixture на каждый тест — `POST /__fake__/reset` + `POST /api/__test__/reset` (пересоздание БД) + ожидание `/health/ready` и прогрева каталога; хелпер `restartBackend()` (`docker compose restart backend` через `child_process` + ожидание ready) для сценария 6.
 - `e2e/tests/scenario-1.spec.ts`: создать кампанию → в `/__fake__/state` кампания с доменом, группой, источником и двумя потоками на позициях 1/2, Flow 2 без фильтров → карточка открыта без новых вызовов `list_streams` (проверка через `/__fake__/calls`).
 
 ## T2.10 Живая проверка на эмуляторе (вручную, один раз)

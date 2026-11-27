@@ -64,6 +64,9 @@
 | `KEITARO_BASE_URL` | зависит от профиля | Если не задан: `emulator` → `https://keitaro-for-tests.etolegko.com/admin_api/v1`, `fake` → `http://localhost:8090/admin_api/v1`. В compose для `fake` задаётся `http://fake-keitaro:8090/admin_api/v1` |
 | `KEITARO_API_KEY` | — | Обязателен, не короче 8 символов (иначе санитайзер «по значению» ненадёжен); для `fake` — `fake-local-key` из `.env.example` |
 | `KEITARO_TIMEOUT_SECONDS` | `10` | Таймаут одного вызова |
+| `PUSH_SETTLE_SECONDS` | `30` | Через сколько после неоднозначного PUT разрешён повтор того же снимка (≥ 3 × таймаут) |
+| `FAKE_CONTROL_ENABLED` | `false` | Эндпоинты `/__fake__/*` у fake Keitaro (включается в профиле dev/e2e) |
+| `E2E_MODE` | `false` | Включает у бэкенда `POST /api/__test__/reset` (пересоздание БД) — только в e2e-окружении |
 | `DATA_DIR` | `./data` | Корень для БД и логов |
 | `OFFERS_CACHE_TTL_SECONDS` | `3600` | TTL кэша каталога |
 | `CAMPAIGNS_LIST_TTL_SECONDS` | `60` | Не чаще этого обновлять список кампаний при открытии страницы |

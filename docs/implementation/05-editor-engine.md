@@ -72,6 +72,7 @@ def as_set(offers) -> frozenset[tuple[int, str, int]]   # сравнение K/�
 ```python
 class CampaignLocks:
     def try_acquire(self, campaign_id: int) -> asyncio.Lock   # немедленный отказ, без ожидания
+    async def acquire_wait(self, campaign_id: int, timeout: float) -> asyncio.Lock   # только для Create
     in_flight_pushes: set[int]                                  # id записей stream_pushes, выполняемых сейчас (индикация)
 ```
 
@@ -101,8 +102,9 @@ return views.stream(stream_id), notices
 - `remove_offer`: только `active` (иначе 409 `offer_not_active`); `base_status == "none"` → DELETE строки; иначе `status = removed, share = 0, pinned = false`.
 - `restore_offer`: только `removed`; оффер есть в каталоге; `status = active, pinned = false`.
 - `pin`/`unpin`: только `active`; доли не меняются.
-- `normalize`: `recompute` по текущим строкам.
-- `cancel`: **сначала** DELETE строк с `base_status = "none"`, затем для остальных `status, share, pinned := base_*` (так `none` никогда не попадает в `status`).
+- `normalize`: `recompute` по текущим строкам; `stream.normalize_pending = true`.
+- `cancel`: **сначала** DELETE строк с `base_status = "none"`, затем для остальных `status, share, pinned := base_*` (так `none` никогда не попадает в `status`); `normalize_pending = false`.
+- `ensure_editable`: не офферный поток → 409 `not_offer_stream`; `readonly_reason` задан (удалён, дубли, `invalid_remote_state`) → 409 `stream_readonly`; есть `pending` → 409 `push_in_progress`.
 
 ### `services/sync.py` — Fetch
 
@@ -119,7 +121,11 @@ async def fetch(campaign_id):
                 raw = remote_offers(stream)
                 проверка сырого ответа: дубли offer_id, неизвестный state → has_duplicates/проблемный
                 pending = find_pending(stream)                   # брошенная публикация (lock наш → не выполняется)
-                if pending: resolve_from(raw, pending)          # те же правила, что recover, без лишнего GET
+                if pending:
+                    if within_settle(pending): notice «Публикация проверяется»; continue   # поток не сливаем
+                    resolve_from(raw, pending)                   # правила recover; повтор того же снимка — отдельным PUT после транзакции
+            for pending у потоков, которых нет в ответе или ставших не landings:
+                finish(pending, "failed", "stream_deleted" | "stream_invalid"); поток readonly; событий push нет
                 result = merge.merge(local, raw, names)
                 применить; при needs_recompute → shares.recompute
                 if result.base_changed → событие external_change (shares_before/after базы)
@@ -157,9 +163,12 @@ async def push(stream_id, confirm_empty):
             else: return finish(push, "conflict") + 409
             if not snap.pin_only:
                 try: await client.replace_stream_offers(stream_id, snap.offers)
-                except KeitaroUnavailable: return finish(push, "failed", "keitaro_unavailable")
+                except KeitaroUnavailable: return finish(push, "failed", "keitaro_unavailable")      # запрос не ушёл
+                except KeitaroAuthError: return finish(push, "failed", "keitaro_auth_failed")
+                except KeitaroNotFound: return finish(push, "failed", "stream_deleted", mark_stream_deleted=True)
                 except KeitaroValidationError as e: return finish(push, "failed", "offer_rejected", offer_id=e.offer_id)
-                except KeitaroError as e if e.may_have_applied: return await recover(push)
+                except KeitaroError as e if e.may_have_applied:
+                    mark(push, ambiguous_at=now); return await recover(push)
             return await confirm(push)
         finally: locks.in_flight_pushes.discard(push.id)
     finally: lock.release()
@@ -172,12 +181,18 @@ async def confirm(push):                                        # T2 — одн�
     # сбой SQLite здесь → запись остаётся pending → recover позже увидит K == снимок
 
 async def recover(push):                                        # под уже взятым lock
+    if push.ambiguous_at is None: mark(push, ambiguous_at=now)  # брошенная публикация считается неоднозначной
     try: raw = await client.get_stream(stream_id)
     except KeitaroNotFound: return finish(push, "failed", "stream_deleted", mark_stream_deleted=True)
     except KeitaroError: mark(push, outcome_unknown=True); raise 409 push_outcome_unknown
-    check_raw(raw)
+    if problems := check_raw(raw):                              # дубли / неизвестный state / schema ≠ landings
+        return finish(push, "conflict", flag_stream=problems) + 409 stream_readonly
     if as_set(raw.offers) == as_set(push.snapshot.offers): return await confirm(push)
-    if as_set(raw.offers) == as_set(base): return finish(push, "failed", "push_failed_retryable") + 409
+    if as_set(raw.offers) == as_set(base):
+        if now < push.ambiguous_at + PUSH_SETTLE_SECONDS: raise 409 push_settling(retry_after)
+        put_count += 1; await client.replace_stream_offers(stream_id, push.snapshot.offers)   # тот же снимок
+        (ошибки этого PUT обрабатываются так же: неоднозначная → ambiguous_at = now, снова settle)
+        return await confirm(push)
     return finish(push, "conflict") + 409
 
 async def recheck(stream_id): lock → recover(find_pending(stream_id))
@@ -193,13 +208,14 @@ async def recheck(stream_id): lock → recover(find_pending(stream_id))
 validate(input) → 422
 ids = input.*_id or catalog.defaults()
 campaign = await client.create_campaign(...)        # неоднозначная ошибка (may_have_applied) → 502, context.may_exist=true (ID неизвестен; лог)
-lock = locks.try_acquire(campaign.id)               # защищает полусозданную кампанию от импорта картой/Fetch
+lock = await locks.acquire_wait(campaign.id, timeout=2*KEITARO_TIMEOUT)   # ждём, если карточка/Fetch успели взять lock на новую кампанию
 try:
     s1 = await client.create_stream(flow1); s2 = await client.create_stream(flow2)
     async with write_tx: save campaign(created_via_wrapper, geo) + apply streams (как Fetch) + operation_log(create, ok)
 except Exception as e:
     try: await client.delete_campaign(campaign.id); rolled_back = True
     except KeitaroError: rolled_back = False
+    if rolled_back: удалить локальные строки кампании (если их успел создать Fetch) — в той же блокировке
     operation_log(kind="rollback", ok=rolled_back) — при сбое БД пишется только в stdout
     raise 502 с context {campaign_id, step, rolled_back}
 finally: lock.release()

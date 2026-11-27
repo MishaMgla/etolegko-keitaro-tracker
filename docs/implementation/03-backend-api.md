@@ -16,9 +16,9 @@
 |---|---|---|
 | 403 | `origin_forbidden` | Чужой Origin |
 | 404 | `campaign_not_found`, `stream_not_found`, `offer_binding_not_found` | Нет локально и нет в Keitaro |
-| 409 | `push_conflict`, `push_in_progress`, `push_outcome_unknown`, `push_failed_retryable`, `sync_in_progress`, `offer_already_bound`, `not_offer_stream`, `stream_readonly`, `offer_not_in_catalog`, `offer_not_active`, `offer_rejected` (406 от Keitaro, `context.offer_id`) | Состояние не позволяет действие |
+| 409 | `push_conflict`, `push_settling` (`context.retry_after_seconds`), `push_in_progress`, `push_outcome_unknown`, `push_failed_retryable`, `sync_in_progress`, `offer_already_bound`, `not_offer_stream`, `stream_readonly`, `offer_not_in_catalog`, `offer_not_active`, `offer_rejected` (406 от Keitaro, `context.offer_id`) | Состояние не позволяет действие |
 | 413 / 429 | `payload_too_large`, `rate_limited` | Только `client-logs` |
-| 422 | `validation_error`, `invalid_share_sum`, `empty_push_not_confirmed`, `stream_has_duplicates` | Валидация |
+| 422 | `validation_error`, `invalid_share_sum`, `empty_push_not_confirmed` | Валидация (дубли — это состояние потока: 409 `stream_readonly`) |
 | 502 | `keitaro_unavailable`, `keitaro_error`, `keitaro_auth_failed` | Ошибка Keitaro (`context.keitaro_status`, санитизированный `context.keitaro_message`) |
 
 ## Модели ответа
@@ -31,9 +31,10 @@ OfferRow    = { offer_id, name, countries: string[], in_catalog: boolean,
                 changed: { membership: boolean, pin: boolean, share: boolean } }
 StreamView  = { id, name, position, schema, is_offer_stream: boolean,
                 dirty: boolean, changes_count: number,            // по членству или pin
-                readonly_reason: null | "deleted_in_keitaro" | "campaign_deleted" | "has_duplicates",
+                readonly_reason: null | "deleted_in_keitaro" | "campaign_deleted" | "has_duplicates" | "invalid_remote_state",
+                normalize_pending: boolean,
                 share_sum_invalid: boolean, active_share_sum: number,   // по черновику, независимо от dirty
-                push: null | { status: "pending", outcome_unknown: boolean, started_at },
+                push: null | { status: "pending", outcome_unknown: boolean, settling_until: string | null, started_at },
                 last_push_error: null | { code, detail, offer_id? },   // из последней failed/conflict записи stream_pushes — переживает F5
                 shares_changed: boolean,                              // доли черновика ≠ базы (в том числе после «Выровнять»)
                 offers: OfferRow[] }                                // в порядке sort_order; пусто у не офферного
@@ -46,7 +47,8 @@ StreamMutationResult = { stream: StreamView, notices: Notice[] }
 ### Каталог
 | Метод и путь | Вход | Выход | Ошибки |
 |---|---|---|---|
-| `GET /api/offers?q=&limit=20&exclude_stream_id=` | `q` ≥ 1 символа | `{items: [{id, name, countries}]}` | — |
+| `GET /api/offers?q=&limit=20&exclude_stream_id=` | `q` ≥ 1 символа | `{items: [{id, name, countries}], synced_at}` | — |
+| `GET /api/offers/status` | — | `{count, synced_at, last_error}` — для подписи под автокомплитом без поиска | — |
 | `POST /api/offers/refresh` | — | `{count, synced_at}` | 502 (кэш сохранён) |
 | `GET /api/catalog` | — | `{domains: [...], groups: [...], traffic_sources: [...], defaults: {domain_id?, group_id?, traffic_source_id?}}` | 502 |
 
@@ -57,7 +59,7 @@ StreamMutationResult = { stream: StreamView, notices: Notice[] }
 |---|---|---|---|
 | `POST /api/campaigns` | `{name, geo: string[], offer_id, domain_id?, group_id?, traffic_source_id?}` | 201 `{campaign: CampaignView, url}` | 422, 502 (`context.campaign_id`, `context.step`, `context.rolled_back`) |
 | `GET /api/campaigns` | `?refresh=auto\|force` | `{items: [{id, name, alias, url, created_via_wrapper, synced, deleted_in_keitaro}], listed_at, stale: boolean, stale_reason?}` | Ошибка Keitaro при обновлении → **200** с кэшем и `stale: true` (фронт показывает плашку) |
-| `GET /api/campaigns/{id}` | — | `CampaignView`; если кампании нет локально → `get_campaign` (имя, alias) + Fetch; если есть, но `synced=false` → Fetch; иначе — только БД | 404, 502 |
+| `GET /api/campaigns/{id}` | — | `CampaignView`; если кампании нет локально → `get_campaign` (имя, alias) + Fetch; если есть, но `synced=false` → Fetch; иначе — только БД | 404, 409 `sync_in_progress` (авто-Fetch при занятой блокировке), 502 |
 | `POST /api/campaigns/{id}/fetch` | — | `{campaign: CampaignView, notices}` | 409 `sync_in_progress`, 502 |
 
 `GET /api/campaigns` с `refresh=auto` ходит в Keitaro, только если `campaigns_listed_at` старше `CAMPAIGNS_LIST_TTL_SECONDS`; `force` — всегда (кнопка «Обновить»). Кампании, пропавшие из списка, помечаются `deleted_in_keitaro`.
@@ -74,7 +76,7 @@ StreamMutationResult = { stream: StreamView, notices: Notice[] }
 | `POST /api/streams/{id}/normalize` | — | 409 |
 | `POST /api/streams/{id}/cancel` | — | 409 `push_in_progress` |
 | `POST /api/streams/{id}/push` | `{confirm_empty?: boolean}` | 409 `push_conflict`, `push_in_progress`, `push_outcome_unknown`, `sync_in_progress`; 422; 502 |
-| `POST /api/streams/{id}/push/recheck` | — | 409, 502 |
+| `POST /api/streams/{id}/push/recheck` | — | 409 (`push_settling` с `retry_after_seconds`, `push_conflict`, `push_outcome_unknown`), 502 |
 | `GET /api/streams/{id}/events?cursor=&limit=50` | — | `{items: Event[], next_cursor}` |
 
 ### Система
@@ -93,6 +95,7 @@ StreamMutationResult = { stream: StreamView, notices: Notice[] }
 |---|---|
 | `push_conflict` | Баннер у потока «Поток изменён в Keitaro» + кнопка Fetch |
 | `push_outcome_unknown` | Баннер «Исход публикации неизвестен» + «Проверить ещё раз» |
+| `push_settling` | Баннер «Проверяем публикацию» с обратным отсчётом `retry_after_seconds`, затем кнопка «Проверить ещё раз» |
 | `validation_error` | Ошибки у полей из `errors[]` |
 | `keitaro_*` | Toast «Keitaro: …» + код запроса |
 | остальные | Toast с `detail` + код запроса |
