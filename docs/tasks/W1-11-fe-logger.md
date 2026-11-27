@@ -45,7 +45,7 @@ frontend/src/components/ErrorBoundary.test.tsx
 - [x] 3. Ошибка отправки → пачка отбрасывается, без `report`; в dev — `console.warn`.
 - [x] 4. `initLogger`: `window.onerror`, `unhandledrejection`.
 - [x] 5. `ErrorBoundary`: экран «Что-то пошло не так», кнопка «Перезагрузить», код последнего запроса (`lastRequestId()`), `report()` в `componentDidCatch`.
-- [ ] 6. Тесты (fake timers + MSW), `verify`.
+- [x] 6. Тесты (fake timers + MSW), `verify`.
 
 ## Тесты
 
@@ -70,10 +70,10 @@ frontend/src/components/ErrorBoundary.test.tsx
 
 ## Критерии приёмки
 
-- [ ] Все тесты из «Тесты» существуют и проходят.
-- [ ] `verify` проходит целиком.
-- [ ] Изменены только файлы из «Владеет».
-- [ ] Нет пути, при котором ошибка отправки логов вызывает `report`.
+- [x] Все тесты из «Тесты» существуют и проходят.
+- [x] `verify` проходит целиком.
+- [x] Изменены только файлы из «Владеет».
+- [x] Нет пути, при котором ошибка отправки логов вызывает `report`.
 
 ## Блокеры
 
@@ -83,3 +83,4 @@ _(пусто)_
 
 - итерация 1: пункты 1–4 — `logger.ts` и `logger.test.ts` (поле осталось `request_id`, как в сигнатуре волны 0 и в `client.ts`, а не `requestId` из «Контракта»); дальше `ErrorBoundary`.
 - итерация 1: пункт 5 — `ErrorBoundary.tsx` и его тесты; дальше общий прогон `verify`.
+- итерация 1: пункт 6 — `verify` и весь набор фронта (150 тестов, `typecheck`, `lint`) проходят; задача готова к ревью.
