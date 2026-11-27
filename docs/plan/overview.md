@@ -31,9 +31,10 @@
 
 ## Технически
 
-- Бэкенд: FastAPI, SQLAlchemy 2 (async), Alembic, httpx-клиент к `admin_api/v1`, PostgreSQL. Расчёт долей только на бэкенде.
+- Бэкенд: FastAPI, SQLAlchemy 2 (async), Alembic, httpx-клиент к `admin_api/v1`, **SQLite**. Расчёт долей только на бэкенде.
 - Фронт: Vite + React + TS + shadcn/ui + TanStack Query.
-- Запуск: `docker compose up`. Ключ Keitaro — только в `.env` на бэкенде.
+- Запуск: `docker compose up` или локально без Docker. Ключ Keitaro — только в `.env` на бэкенде.
+- Наблюдаемость: structlog с `request_id` от фронта до вызова Keitaro, ошибки фронта уходят на бэкенд, `/health`, `/metrics`, страница «Система», Sentry по желанию. Подробно: [observability.md](observability.md).
 - Подробно: [architecture.md](architecture.md). Проверенные форматы API: [payloads.md](../keitaro-api/payloads.md).
 
 ## Что важно помнить
