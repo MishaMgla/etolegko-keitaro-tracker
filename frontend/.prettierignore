@@ -1,0 +1,7 @@
+dist
+coverage
+package-lock.json
+# генерируется из OpenAPI (make types)
+src/api/schema.d.ts
+# компоненты shadcn оставляем в том виде, в каком их выдаёт CLI
+src/components/ui

@@ -1,0 +1,53 @@
+SHELL := bash
+
+# Настройки локального запуска берутся из .env в корне, если файл есть.
+ENV_FILE := $(wildcard $(CURDIR)/.env)
+UV_RUN := uv run --locked
+UV_RUN_ENV := $(UV_RUN) $(if $(ENV_FILE),--env-file "$(ENV_FILE)")
+
+.PHONY: setup dev migrate test e2e lint up down types backup
+
+setup:
+	cd backend && uv sync --locked
+	cd fake_keitaro && uv sync --locked
+	cd frontend && npm ci
+	cd e2e && npm ci
+
+# Бэкенд (:8000), fake Keitaro (:8090) и фронт (:5173). Ctrl+C останавливает все три процесса.
+dev:
+	@trap 'trap - INT TERM EXIT; kill 0' INT TERM EXIT; \
+	(cd fake_keitaro && FAKE_CONTROL_ENABLED="$${FAKE_CONTROL_ENABLED:-true}" \
+		$(UV_RUN_ENV) uvicorn fake_keitaro.app:app --reload --port 8090) & \
+	(cd backend && $(UV_RUN_ENV) uvicorn app.main:app --reload --port 8000) & \
+	(cd frontend && npm run dev) & \
+	wait
+
+migrate:
+	cd backend && $(UV_RUN_ENV) alembic upgrade head
+
+test:
+	cd backend && $(UV_RUN) pytest
+	cd fake_keitaro && $(UV_RUN) pytest
+	cd frontend && npm run test
+
+# Подъём стека с профилем fake добавит задача инфраструктуры e2e.
+e2e:
+	cd e2e && npx --no-install playwright test $(if $(E2E_GREP),--grep "$(E2E_GREP)")
+
+lint:
+	cd backend && $(UV_RUN) ruff check . && $(UV_RUN) ruff format --check . && $(UV_RUN) mypy app tests
+	cd fake_keitaro && $(UV_RUN) ruff check . && $(UV_RUN) ruff format --check . && $(UV_RUN) mypy fake_keitaro tests
+	cd frontend && npm run lint -- --max-warnings 0 && npm run format:check && npm run typecheck
+	cd e2e && npm run typecheck
+
+up:
+	docker compose up -d --build
+
+down:
+	docker compose down
+
+types:
+	@echo "types: появится в W0-02"
+
+backup:
+	@echo "backup: пока не реализовано"

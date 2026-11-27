@@ -1,0 +1,46 @@
+[project]
+name = "fake-keitaro"
+version = "0.1.0"
+description = "Локальный эмулятор Keitaro Admin API для разработки и тестов"
+requires-python = "==3.12.*"
+dependencies = [
+    "fastapi>=0.162.5",
+    "uvicorn>=0.54.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-socket>=0.8.1",
+    "ruff>=0.17.5",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["fake_keitaro"]
+
+[tool.uv]
+# Берём только релизы старше двух недель на момент фиксации зависимостей.
+exclude-newer = "2026-11-13T00:00:00Z"
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.mypy]
+strict = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not perf' --disable-socket --allow-hosts=127.0.0.1,localhost"
+markers = ["perf: замеры производительности, по умолчанию не запускаются"]

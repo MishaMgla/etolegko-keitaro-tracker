@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | review |
 | Волна | 0 (первая задача проекта) |
 | Сложность | M |
 | Требования PRD | NFR-1, NFR-3, NFR-8 |
@@ -68,13 +68,13 @@ README.md
 
 ## План
 
-- [ ] 1. `backend/`: `uv init`, все зависимости, настройки ruff/mypy/pytest в `pyproject.toml`; `app/main.py` с `create_app()` и `GET /health` → `{"status":"ok"}`; `tests/test_smoke.py`.
-- [ ] 2. `fake_keitaro/`: аналогично, `app.py` с `GET /__fake__/ping`; smoke-тест.
-- [ ] 3. `frontend/`: Vite React TS, Tailwind v4, `shadcn init` (без компонентов — их добавит W0-03), все npm-зависимости, eslint/prettier/vitest (jsdom, setup с jest-dom), `src/smoke.test.ts`.
-- [ ] 4. `e2e/`: Playwright с `baseURL` из `E2E_BASE_URL` (по умолчанию `http://127.0.0.1:8080`), smoke-тест `test.skip` с пометкой «включит W3-06».
-- [ ] 5. Черновой `README.md`. `Makefile`, `.env.example` (все переменные из `00-conventions.md`, ключ пустой, для fake — `fake-local-key` в комментарии), `.gitignore` (+ `data/`, `backups/`, `.ralph/`, `node_modules/`, `.venv/`), `.editorconfig`.
-- [ ] 6. `.github/workflows/ci.yml`: джобы `backend` (uv sync, ruff, mypy, pytest), `fake` (то же), `frontend` (npm ci, eslint, prettier --check, tsc --noEmit, vitest run). Кэш uv и npm. Джобы `types`, `e2e`, `docker` добавят W0-02, W3-06, W1-10.
-- [ ] 7. Прогнать `verify`.
+- [x] 1. `backend/`: `uv init`, все зависимости, настройки ruff/mypy/pytest в `pyproject.toml`; `app/main.py` с `create_app()` и `GET /health` → `{"status":"ok"}`; `tests/test_smoke.py`.
+- [x] 2. `fake_keitaro/`: аналогично, `app.py` с `GET /__fake__/ping`; smoke-тест.
+- [x] 3. `frontend/`: Vite React TS, Tailwind v4, `shadcn init` (без компонентов — их добавит W0-03), все npm-зависимости, eslint/prettier/vitest (jsdom, setup с jest-dom), `src/smoke.test.ts`.
+- [x] 4. `e2e/`: Playwright с `baseURL` из `E2E_BASE_URL` (по умолчанию `http://127.0.0.1:8080`), smoke-тест `test.skip` с пометкой «включит W3-06».
+- [x] 5. Черновой `README.md`. `Makefile`, `.env.example` (все переменные из `00-conventions.md`, ключ пустой, для fake — `fake-local-key` в комментарии), `.gitignore` (+ `data/`, `backups/`, `.ralph/`, `node_modules/`, `.venv/`), `.editorconfig`.
+- [x] 6. `.github/workflows/ci.yml`: джобы `backend` (uv sync, ruff, mypy, pytest), `fake` (то же), `frontend` (npm ci, eslint, prettier --check, tsc --noEmit, vitest run). Кэш uv и npm. Джобы `types`, `e2e`, `docker` добавят W0-02, W3-06, W1-10.
+- [x] 7. Прогнать `verify`.
 
 ## Тесты
 
@@ -101,13 +101,13 @@ tmp="$(mktemp -d)" && git clone -q . "$tmp/c" && (cd "$tmp/c" && make setup && m
 
 ## Критерии приёмки
 
-- [ ] Все тесты из «Тесты» существуют и проходят.
-- [ ] `verify` проходит целиком на чистом клоне.
-- [ ] Изменены только файлы из «Владеет».
-- [ ] Все зависимости из раздела «Контракт» есть в манифестах и lock-файлах; версии — последние стабильные на момент выполнения, не моложе двух недель.
-- [ ] pytest по умолчанию блокирует внешнюю сеть и не запускает `perf`.
-- [ ] `ruff`, `mypy --strict`, `eslint`, `prettier --check`, `tsc --noEmit` проходят.
-- [ ] CI-workflow валиден (`actionlint`, если доступен, иначе проверка YAML) и содержит три джобы.
+- [x] Все тесты из «Тесты» существуют и проходят.
+- [x] `verify` проходит целиком на чистом клоне.
+- [x] Изменены только файлы из «Владеет».
+- [x] Все зависимости из раздела «Контракт» есть в манифестах и lock-файлах; версии — последние стабильные на момент выполнения, не моложе двух недель.
+- [x] pytest по умолчанию блокирует внешнюю сеть и не запускает `perf`.
+- [x] `ruff`, `mypy --strict`, `eslint`, `prettier --check`, `tsc --noEmit` проходят.
+- [x] CI-workflow валиден (`actionlint`, если доступен, иначе проверка YAML) и содержит три джобы.
 
 ## Блокеры
 
@@ -115,4 +115,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+- итерация 1: сделал пункты 1–7 (verify и `make setup && make lint && make test` на чистом клоне прошли; workflow проверен как YAML, actionlint нет, на GitHub не запускался); отличия: зависимости не новее 2026-11-13 (`exclude-newer` / `npm --before`), TypeScript 5.9 из-за peer `openapi-typescript` и `typescript-eslint`; сверх контракта `pytest-socket` в fake и `cn`, `shadcn`, `next-themes`, `tw-animate-css`, `@fontsource-variable/geist` (нужны shadcn); `shadcn init` обращался к реестру ui.shadcn.com; с `--allow-hosts` pytest-socket бросает `SocketConnectBlockedError` (тест принимает оба класса, DNS в нём подменён; сами DNS-запросы плагин в этом режиме не блокирует); для W0-05: `shadcn add form` в стиле radix-nova не создаёт файла, `components/ui` исключён из prettier; номера задач в тексте карточки (types — W0-02, e2e — W3-06) расходятся с карточками W0-03/W3-07; что дальше: приёмка оркестратором.
