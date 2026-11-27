@@ -4,7 +4,7 @@
 
 ## Цель
 
-Сдать за 5 дней ссылку на GitHub: обёртку над Keitaro на FastAPI + SQLAlchemy с фронтом и понятным README по миграциям и запуску.
+Сдать ссылку на GitHub: качественную обёртку над Keitaro на FastAPI + SQLAlchemy с фронтом и понятным README по миграциям и запуску.
 Требования: [полное ТЗ](../spec/full-spec.md), [краткое](../spec/short-spec.md), [видео редактора](../spec/editor-video-transcript.md).
 
 ## Часть 1. Создаватор

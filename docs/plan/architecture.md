@@ -12,7 +12,8 @@
   - Одна `AsyncSession` на запрос; параллельные задачи получают свои сессии.
   - Бэкенд работает в **одном процессе** uvicorn (один worker): блокировки Push на поток — `asyncio.Lock` в памяти. Это зафиксировано в compose и README.
 - **Фронт:** Vite + React + TypeScript, shadcn/ui (Tailwind), TanStack Query, React Router.
-- **Тесты:** pytest + respx (моки Keitaro), SQLite во временном файле на каждый тест: Docker для тестов не нужен. Алгоритм долей существует только на бэкенде, поэтому фронт-тесты не обязательны.
+- **Тесты:** бэкенд — pytest + respx + hypothesis, SQLite во временном файле на тест; контрактные тесты клиента на JSON-фикстурах реальных ответов эмулятора. Фронт — vitest + Testing Library. E2E — Playwright против fake Keitaro. Всё в CI, без ключа и сети.
+- **Fake Keitaro:** отдельный маленький FastAPI-сервис в `fake_keitaro/` с состоянием в памяти, поведением эмулятора и инъекцией сбоев. Нужен для разработки, e2e и демо без нагрузки на эмулятор.
 - **Запуск:** два способа, оба описаны в README.
   - `docker compose up` поднимает backend (миграции при старте) и frontend.
   - Локально без Docker: `uv run alembic upgrade head && uv run uvicorn ...` и `npm run dev`.
@@ -36,12 +37,17 @@ backend/
     api/               # роутеры: campaigns, editor, catalog, system (health, metrics, client-logs, logs)
   alembic/
   tests/
+    fixtures/keitaro/  # реальные ответы эмулятора для контрактных тестов
+fake_keitaro/          # stateful-заглушка Keitaro API (dev, e2e)
 frontend/
   src/pages/CreateCampaign.tsx
   src/pages/Campaigns.tsx
   src/pages/CampaignEditor.tsx
   src/pages/System.tsx       # состояние системы и последние ошибки
   src/lib/logger.ts          # отправка ошибок фронта на бэкенд
+  src/**/*.test.tsx          # vitest
+e2e/                         # Playwright
+monitoring/                  # prometheus.yml, дашборд Grafana (профиль monitoring)
 docs/
 docker-compose.yml
 .env.example
@@ -60,6 +66,7 @@ Keitaro остаётся источником правды. Локально х�
 | `campaigns` | `id` (Keitaro), `name`, `alias`, `url`, `created_via_wrapper`, `geo[]`, `fetched_at`, `deleted_in_keitaro` |
 | `streams` | `id` (Keitaro), `campaign_id`, `name`, `position`, `draft_version` (растёт при каждом изменении черновика), `fetched_at`, `last_pushed_at`, `deleted_in_keitaro`, `has_duplicates` |
 | `stream_offers` | `stream_id`, `offer_id` (unique вместе), `sort_order`, `offer_name` (снимок); черновик: `status` (`active`/`removed`), `share`, `pinned`; база: `base_status` (`active`/`removed`/`none`), `base_share`, `base_pinned`; `keitaro_binding_id` |
+| `stream_events` | История изменений потока (ED-17): `stream_id`, `kind` (add/remove/restore/pin/unpin/cancel/push/external_change), `offer_id`, `shares_before` JSON, `shares_after` JSON, `request_id`, `created_at` |
 | `operation_log` | Только значимые бизнес-события: create, rollback, push, конфликт и их ошибки. Поля: `kind`, `campaign_id`, `stream_id`, `ok`, `request_id`, `details` JSON, `created_at` |
 | `error_events` | Ошибки бэкенда и фронта для страницы «Система»: `source` (`backend`/`frontend`), `level`, `message`, `stack`, `request_id`, `path`/`url`, `user_agent`, `context` JSON, `created_at`. Хранятся последние N (по умолчанию 1000), старые удаляются |
 
@@ -83,6 +90,7 @@ Keitaro остаётся источником правды. Локально х�
 | POST | `/api/streams/{id}/push` | Опубликовать в Keitaro. `409` — конфликт с Keitaro, `422` — сумма ≠ 100 или дубли |
 | POST | `/api/streams/{id}/normalize` | «Выровнять доли» — пересчитать по алгоритму |
 | POST | `/api/streams/{id}/cancel` | Откатить черновик |
+| GET | `/api/streams/{id}/events` | История изменений потока |
 
 Все изменяющие эндпоинты редактора возвращают обновлённый поток целиком: доли, флаги и `notices` (тексты для toast и плашек). Фронт просто перерисовывает поток.
 

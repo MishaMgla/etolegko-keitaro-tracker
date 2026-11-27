@@ -5,7 +5,7 @@
 | Страница | Что внутри |
 |---|---|
 | [full-spec.md](full-spec.md) | Полное ТЗ со скриншотами |
-| [short-spec.md](short-spec.md) | Краткое ТЗ (срок — 5 дней) |
+| [short-spec.md](short-spec.md) | Краткое ТЗ |
 | [emulator-access.md](emulator-access.md) | Адрес эмулятора Keitaro и способ входа |
 | [editor-video-transcript.md](editor-video-transcript.md) | Расшифровка видео с существующим редактором (автоматическая, неточная) |
 
