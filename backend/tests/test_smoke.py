@@ -17,6 +17,7 @@ async def test_health() -> None:
     assert response.json() == {"status": "ok"}
 
 
+@pytest.mark.filterwarnings("ignore:A test tried to use socket:UserWarning")
 def test_socket_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     # DNS подменён адресом из TEST-NET-1, чтобы тест не зависел от сети: проверяется сам запрет соединения.
     def fake_getaddrinfo(*_args: Any, **_kwargs: Any) -> list[tuple[Any, ...]]:
