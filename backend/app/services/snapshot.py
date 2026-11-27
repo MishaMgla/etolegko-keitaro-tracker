@@ -77,5 +77,15 @@ def validate(snapshot: Snapshot, confirm_empty: bool, has_duplicates: bool) -> l
 
 
 def as_set(offers: Iterable[OfferLike]) -> frozenset[OfferTriple]:
-    """Сравнение K / базы / снимка без учёта порядка и технических полей."""
-    raise NotImplementedError
+    """Сравнение K / базы / снимка без учёта порядка и технических полей.
+
+    Повторы схлопываются, поэтому дубли в ответе Keitaro проверяются отдельно (`check_raw`).
+    """
+    triples: set[OfferTriple] = set()
+    for offer in offers:
+        if isinstance(offer, Mapping):
+            triples.add((offer["offer_id"], offer["state"], offer["share"]))
+        else:
+            offer_id, state, share = offer
+            triples.add((offer_id, state, share))
+    return frozenset(triples)

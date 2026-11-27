@@ -4,7 +4,7 @@ import pytest
 
 from app import errors
 from app.services.merge import BindingState
-from app.services.snapshot import Snapshot, build, validate
+from app.services.snapshot import Snapshot, as_set, build, validate
 
 
 def row(
@@ -198,3 +198,56 @@ def test_validate_reports_all_problems() -> None:
     snapshot = snap((1, "weird", 0), (2, "active", 90))
 
     assert codes(snapshot, has_duplicates=True) == ["duplicates", "invalid_state", "invalid_share_sum"]
+
+
+# --- as_set ---
+
+
+def test_as_set_ignores_order() -> None:
+    offers = [(1, "active", 60), (2, "active", 40)]
+
+    assert as_set(offers) == as_set(reversed(offers))
+    assert as_set(offers) == frozenset(offers)
+
+
+def test_as_set_ignores_technical_fields() -> None:
+    remote = [
+        {"id": 900, "offer_id": 2, "state": "disabled", "share": 40, "created_at": "2026-01-01 10:00:00"},
+        {"id": 901, "offer_id": 1, "state": "active", "share": 100, "updated_at": "2026-02-02 10:00:00"},
+    ]
+
+    assert as_set(remote) == as_set([(1, "active", 100), (2, "disabled", 40)])
+
+
+def test_as_set_accepts_lists_from_json() -> None:
+    from_json: Any = [[1, "active", 100]]
+
+    assert as_set(from_json) == frozenset({(1, "active", 100)})
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        pytest.param([(2, "active", 100)], id="offer-id"),
+        pytest.param([(1, "disabled", 100)], id="state"),
+        pytest.param([(1, "active", 99)], id="share"),
+        pytest.param([(1, "active", 100), (2, "active", 0)], id="extra-offer"),
+        pytest.param([], id="missing-offer"),
+    ],
+)
+def test_as_set_detects_difference(other: list[tuple[int, str, int]]) -> None:
+    assert as_set([(1, "active", 100)]) != as_set(other)
+
+
+def test_as_set_of_empty_list() -> None:
+    assert as_set([]) == frozenset()
+
+
+def test_as_set_of_built_snapshot_matches_keitaro_response() -> None:
+    snapshot = build([row(1, share=100), row(2, "disabled", 40), row(3, "removed", 0)])
+    remote = [
+        {"id": 2, "offer_id": 2, "state": "disabled", "share": 40},
+        {"id": 1, "offer_id": 1, "state": "active", "share": 100},
+    ]
+
+    assert as_set(snapshot.offers) == as_set(remote)
