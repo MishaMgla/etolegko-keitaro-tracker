@@ -40,6 +40,16 @@ def test_custom_seed_dir(tmp_path: Path) -> None:
     assert state.catalog.offers == [{"id": 1}]
 
 
+def test_default_seed_does_not_depend_on_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Сид лежит в каталоге проекта fake: фикстуры из `docs/` и текущий каталог не нужны."""
+    monkeypatch.chdir(tmp_path)
+
+    state: FakeState = create_app().state.fake
+
+    assert DEFAULT_SEED_DIR == Path(__file__).resolve().parents[1] / "seed"
+    assert len(state.catalog.offers) == 170
+
+
 def test_seed_must_be_list_of_objects(tmp_path: Path) -> None:
     for name in SEED_FILES:
         (tmp_path / name).write_text('{"id": 1}', encoding="utf-8")

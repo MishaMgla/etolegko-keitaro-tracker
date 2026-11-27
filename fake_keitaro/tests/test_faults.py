@@ -123,7 +123,7 @@ async def test_fault_status_without_apply(
 
 
 async def test_fault_delayed_apply(live_client: httpx.AsyncClient, stream_url: str) -> None:
-    await _add_fault(live_client, "delayed_apply", method="PUT", delay_seconds=0.2, apply_after_seconds=0.7)
+    await _add_fault(live_client, "delayed_apply", method="PUT", delay_seconds=0.3, apply_after_seconds=0.5)
     started = time.monotonic()
 
     with pytest.raises(httpx.ReadTimeout):
@@ -131,7 +131,7 @@ async def test_fault_delayed_apply(live_client: httpx.AsyncClient, stream_url: s
 
     assert await _offer_ids(live_client) == [18001]
     assert await _wait_for_change(live_client, [18001]) == [18002]
-    assert time.monotonic() - started >= 0.7
+    assert time.monotonic() - started >= 0.5
 
 
 async def test_delayed_apply_responds_before_apply(live_client: httpx.AsyncClient, stream_url: str) -> None:
@@ -162,9 +162,8 @@ async def test_clearing_faults_keeps_scheduled_apply(live_client: httpx.AsyncCli
     await live_client.put(stream_url, json=NEW_OFFERS)
 
     await live_client.delete("/__fake__/faults")
-    await asyncio.sleep(0.4)
 
-    assert await _offer_ids(live_client) == [18002]
+    assert await _wait_for_change(live_client, [18001]) == [18002]
 
 
 async def test_shutdown_cancels_delayed_apply(client: httpx.AsyncClient, app: FastAPI) -> None:
