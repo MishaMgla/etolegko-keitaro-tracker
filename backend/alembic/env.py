@@ -2,6 +2,8 @@
 
 Программный запуск может передать готовое синхронное соединение в `config.attributes["connection"]`
 (например, из `AsyncConnection.run_sync`): тогда env.py не создаёт свой движок и не запускает event loop.
+На таком соединении не должно быть `PRAGMA foreign_keys=ON` (причина — в `run_async_migrations`), поэтому
+соединения движка из `app.db` для миграций не подходят.
 """
 
 import asyncio
