@@ -41,7 +41,7 @@ backend/tests/integration/test_logging_output.py
 - [x] 1. Процессоры structlog: `merge_contextvars`, `add_log_level`, `TimeStamper(iso, utc)`, `format_exc_info`, `sanitize_processor`, рендерер по `LOG_FORMAT`.
 - [x] 2. stdlib → structlog через `ProcessorFormatter`; `sqlalchemy.engine` и `httpx` на WARNING.
 - [x] 3. Файл `data/<profile>/logs/app.log`, `RotatingFileHandler(10 МБ × 5)`, JSON, если `LOG_FILE_ENABLED`.
-- [ ] 4. `sanitize`: рекурсивно dict/list/tuple; ключи по правилам `07-observability.md`; вырезание `settings.secret_values` из строк; обрезка query у URL.
+- [x] 4. `sanitize`: рекурсивно dict/list/tuple; ключи по правилам `07-observability.md`; вырезание `settings.secret_values` из строк; обрезка query у URL.
 - [ ] 5. Тесты, `verify`.
 
 ## Тесты
@@ -85,3 +85,4 @@ _(пусто)_
 - итерация 1: цепочка процессоров (`format_exc_info` → `sanitize_processor` → рендерер), тесты формата; дальше — stdlib через `ProcessorFormatter`.
 - итерация 1: stdlib и structlog пишут через `ProcessorFormatter` в общий обработчик корневого логгера; `uvicorn.access` тоже на WARNING (в нём путь с query, access-лог пишет middleware W1-03); дальше — файл логов.
 - итерация 1: файл `app.log` с ротацией, создаётся при первой записи; лимит — константа `LOG_FILE_MAX_BYTES` (поля в `Settings` нет, тест подменяет её); дальше — санитайзер.
+- итерация 1: санитайзер (ключи, значения из настроек `configure_logging`, query у URL, объекты через `repr`/`str`) и `sanitize_event`; исключений из правила «имя содержит key/token/secret» нет — зафиксировано тестом; чинил нестабильный тест ротации; дальше — тесты утечки в stdout и файл, `verify`.

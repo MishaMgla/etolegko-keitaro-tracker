@@ -1,18 +1,23 @@
-"""Структурные логи (`docs/implementation/07-observability.md`).
+"""Структурные логи и санитайзер секретов (`docs/implementation/07-observability.md`).
 
 События structlog и записи stdlib (uvicorn, sqlalchemy, httpx) идут в одни и те же обработчики корневого
-логгера (stdout и файл с ротацией) и оформляются одной цепочкой процессоров. Санитайзер по значениям
-добавляет W1-02.
+логгера (stdout и файл с ротацией) и оформляются одной цепочкой процессоров.
+
+Санитайзер `sanitize` общий для всех приёмников: логов, сохраняемых ошибок, ответов API и Sentry. Значения
+секретов он берёт из настроек, переданных в `configure_logging`.
 """
 
 import logging
+import re
 import sys
+from collections.abc import Mapping
 from io import TextIOWrapper
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import structlog
+from sentry_sdk.types import Event, Hint
 from structlog.typing import EventDict, FilteringBoundLogger, Processor, WrappedLogger
 
 from app.config import Settings
@@ -25,6 +30,19 @@ _SECRET_KEYS = frozenset(
     {"api-key", "api_key", "apikey", "authorization", "token", "password", "secret", "dsn"}
 )
 _SECRET_KEY_PARTS = ("key", "token", "secret")
+# Глубже этого структура не разбирается, а маскируется целиком: так вложенность из внешних данных
+# не приведёт к переполнению стека.
+_MAX_DEPTH = 32
+
+# Конец query: пробел, `<`, `>`, `#` (фрагмент) или кавычка, закрывающая URL. Кавычка внутри значения
+# query URL не завершает, иначе хвост с секретом остался бы в строке.
+_QUERY = r"""\?(?P<query>(?:[^\s"'<>#]|["'](?![\s)\]},.;:>]|$))+)"""
+# Абсолютный URL ищется от `://`: схема на результат не влияет.
+_ABSOLUTE_URL = re.compile(r"""(?P<base>://(?:(?!://)[^\s?#"'<>])*+)""" + _QUERY)
+# Путь без хоста (`/api/x?a=1`) в начале строки, после пробела, кавычки, `(` или `=`.
+_RELATIVE_URL = re.compile(r"""(?P<base>(?<![^\s"'(=])/[^\s?#"'<>]*+)""" + _QUERY)
+# `:строка:колонка` из стека фронта к query не относится.
+_SOURCE_POSITION = re.compile(r"(?::\d+){1,2}\)?$")
 
 # Логгер stdlib, через который идут все события structlog.
 _APP_LOGGER = "app"
@@ -35,27 +53,118 @@ _UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
 _QUIET_LOGGERS = ("sqlalchemy.engine", "httpx", "uvicorn.access")
 
 
+# Значения секретов текущей конфигурации, длинные раньше коротких.
+_secret_values: tuple[str, ...] = ()
+
+
 def _is_secret_key(key: object) -> bool:
+    if isinstance(key, bytes):
+        key = key.decode("latin-1")
     if not isinstance(key, str):
         return False
     lowered = key.lower()
     return lowered in _SECRET_KEYS or any(part in lowered for part in _SECRET_KEY_PARTS)
 
 
-def sanitize(value: Any) -> Any:
-    """Копия значения с замаскированными секретными полями (рекурсивно по dict/list/tuple)."""
-    if isinstance(value, dict):
-        return {key: MASK if _is_secret_key(key) else sanitize(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [sanitize(item) for item in value]
-    if isinstance(value, tuple):
-        return tuple(sanitize(item) for item in value)
+def _drop_query(match: re.Match[str]) -> str:
+    position = _SOURCE_POSITION.search(match["query"])
+    return match["base"] + (position[0] if position else "")
+
+
+def _drop_relative_query(match: re.Match[str]) -> str:
+    # Без `=` это скорее обычный текст со знаком вопроса, чем query.
+    return _drop_query(match) if "=" in match["query"] else match[0]
+
+
+def _clean_text(text: str) -> str:
+    # Сначала значения: обрезка query не должна разорвать секрет, содержащий `?`.
+    for secret in _secret_values:
+        text = text.replace(secret, MASK)
+    if "?" in text:
+        text = _ABSOLUTE_URL.sub(_drop_query, text)
+        text = _RELATIVE_URL.sub(_drop_relative_query, text)
+    return text
+
+
+def _clean_object(value: object) -> object:
+    """Прочие объекты: рендерер выводит их через `repr` или `str`, поэтому проверяется и то и другое.
+
+    Объект без секретов возвращается как есть, иначе вместо него — очищенный текст.
+    """
+    try:
+        texts = (repr(value), str(value))
+    except Exception:
+        # Что внутри, проверить нельзя.
+        return MASK
+    for text in texts:
+        clean = _clean_text(text)
+        if clean != text:
+            return clean
     return value
+
+
+def _clean(value: object, parents: set[int]) -> object:
+    """`parents` — id контейнеров на пути к значению: защита от самоссылающихся структур."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        text = _clean_text(value)
+        return value if text == value else text
+    if isinstance(value, (bytes, bytearray)):
+        raw = value.decode("utf-8", "surrogateescape")
+        text = _clean_text(raw)
+        return value if text == raw else text.encode("utf-8", "surrogateescape")
+    if not isinstance(value, (Mapping, list, tuple, set, frozenset)):
+        return _clean_object(value)
+    if id(value) in parents or len(parents) >= _MAX_DEPTH:
+        return MASK
+    parents.add(id(value))
+    try:
+        if isinstance(value, Mapping):
+            return {
+                _clean(key, parents): MASK if _is_secret_key(key) else _clean(item, parents)
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [_clean(item, parents) for item in value]
+        if isinstance(value, tuple):
+            # Именованный кортеж — это поля с именами: правила по ключам действуют и на них.
+            fields = getattr(value, "_fields", None)
+            make = getattr(value, "_make", None)
+            if fields is not None and make is not None:
+                return make(
+                    MASK if _is_secret_key(name) else _clean(item, parents)
+                    for name, item in zip(fields, value, strict=True)
+                )
+            return tuple(_clean(item, parents) for item in value)
+        items = (_clean(item, parents) for item in value)
+        return frozenset(items) if isinstance(value, frozenset) else set(items)
+    finally:
+        parents.discard(id(value))
+
+
+def sanitize[T](value: T) -> T:
+    """Копия значения без секретов; исходное значение не меняется.
+
+    Рекурсивно по словарям и последовательностям: значения секретных полей заменяются на `***`, из любых
+    строк вырезаются значения секретов из настроек и query у URL. Объект, не являющийся контейнером,
+    с секретом или query в `repr`/`str` заменяется очищенной строкой.
+    """
+    return cast(T, _clean(value, set()))
 
 
 def sanitize_processor(_logger: WrappedLogger, _method: str, event_dict: EventDict) -> EventDict:
     """Процессор structlog: всё событие целиком проходит через `sanitize`."""
     clean: EventDict = sanitize(dict(event_dict))
+    return clean
+
+
+def sanitize_event(event: Event, hint: Hint) -> Event | None:
+    """`before_send` Sentry: то же, что `sanitize`, плюс удаление отдельного поля с query запроса."""
+    clean = sanitize(event)
+    request = clean.get("request")
+    if isinstance(request, dict):
+        request.pop("query_string", None)
     return clean
 
 
@@ -169,6 +278,9 @@ def _route_stdlib(level: int) -> None:
 
 def configure_logging(settings: Settings) -> None:
     """Настроить structlog и stdlib. Повторный вызов заменяет прежнюю настройку."""
+    global _secret_values
+    # До первой записи в лог. Порога длины нет: любое непустое значение секрета вырезается.
+    _secret_values = tuple(sorted(settings.secret_values, key=len, reverse=True))
     level = logging.getLevelNamesMapping()[settings.log_level]
     stdout = _StdoutHandler()
     stdout.setFormatter(_formatter(settings.log_format))
