@@ -25,3 +25,6 @@ dist/
 data/
 *.db-wal
 *.db-shm
+
+# ralph-loop logs
+.ralph/
