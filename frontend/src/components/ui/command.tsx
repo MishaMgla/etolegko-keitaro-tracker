@@ -32,8 +32,8 @@ function Command({
 }
 
 function CommandDialog({
-  title = "Command Palette",
-  description = "Search for a command to run...",
+  title = "Выбор из списка",
+  description = "Начните вводить для поиска",
   children,
   className,
   showCloseButton = false,
