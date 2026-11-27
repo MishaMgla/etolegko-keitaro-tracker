@@ -1,0 +1,92 @@
+# Клиент Keitaro и fake Keitaro
+
+## KeitaroClient (`app/keitaro/client.py`)
+
+Тонкая обёртка над `httpx.AsyncClient`. Один экземпляр на процесс (создаётся в lifespan, закрывается при остановке).
+
+```python
+class KeitaroClient:
+    async def list_campaigns(self) -> list[KCampaign]
+    async def get_campaign(self, campaign_id: int) -> KCampaign
+    async def create_campaign(self, payload: KCampaignCreate) -> KCampaign
+    async def delete_campaign(self, campaign_id: int) -> None
+    async def list_streams(self, campaign_id: int) -> list[KStream]
+    async def get_stream(self, stream_id: int) -> KStream
+    async def create_stream(self, payload: KStreamCreate) -> KStream
+    async def replace_stream_offers(self, stream_id: int, offers: list[KOfferBinding]) -> KStream   # PUT {"offers": [...]}
+    async def list_offers(self) -> list[KOffer]
+    async def list_groups(self, type_: str = "campaigns") -> list[KGroup]
+    async def list_domains(self) -> list[KDomain]
+    async def list_traffic_sources(self) -> list[KTrafficSource]
+```
+
+- Заголовки: `Api-Key`, `X-Request-ID` (прокидывается из контекста), `Accept: application/json`.
+- Таймаут: `httpx.Timeout(KEITARO_TIMEOUT_SECONDS, connect=5)`.
+- **Повторы:** только для GET и только при ошибке соединения до отправки (`httpx.ConnectError`), один раз. Изменяющие запросы не повторяются никогда.
+- Каждый вызов: лог (метод, шаблон пути, статус, длительность), метрика, запись `meta.last_keitaro_call`. Тела ошибок проходят через санитайзер.
+- Схемы ответов (`schemas.py`) — Pydantic с `extra="ignore"`, обязательны только поля, которые мы используем. Сверены с [фикстурами](../keitaro-api/fixtures/README.md).
+
+### Payload'ы (проверены на эмуляторе)
+
+```python
+KCampaignCreate(name, domain_id, group_id, traffic_source_id, type="position", state="active")
+KStreamCreate (flow 1): campaign_id, name="Flow 1", type="regular", position=1, schema="redirect",
+               action_type="http", action_payload="https://google.com",
+               filters=[{"name": "country", "mode": "accept", "payload": geo}]
+KStreamCreate (flow 2): campaign_id, name="Flow 2", type="regular", position=2, schema="landings",
+               action_type="http", offers=[{"offer_id": id, "share": 100, "state": "active"}]
+KOfferBinding: offer_id, share, state ("active" | "disabled")
+```
+
+## Ошибки (`app/keitaro/errors.py`)
+
+| Класс | Когда | `may_have_applied` |
+|---|---|---|
+| `KeitaroUnavailable` | `ConnectError` (запрос не ушёл) | False |
+| `KeitaroTimeout` | Таймаут чтения/записи после отправки | **True** для изменяющих запросов |
+| `KeitaroAuthError` | 401 / 403 | False |
+| `KeitaroNotFound` | 404 | False |
+| `KeitaroValidationError` | 400 / 406 / 422; разбирает `{"error": "..."}`, извлекает `offer_id` из «offer N does not exist» | False |
+| `KeitaroServerError` | 5xx | True для изменяющих (не знаем, применилось ли) |
+| `KeitaroProtocolError` | Невалидный JSON или схема | True для изменяющих |
+
+Сервисы решают, что делать с `may_have_applied`: Push уходит в восстановление (ED-10), Create — в откат с проверкой.
+
+## Fake Keitaro (`fake_keitaro/`)
+
+Отдельный пакет и сервис. Цель — поведение эмулятора в объёме, который использует обёртка, плюс управляемые сбои.
+
+### Состояние
+- В памяти процесса: `campaigns`, `streams`, счётчики ID (кампании с 1000, потоки с 5000, привязки с 9000).
+- Сид при старте и по `POST /__fake__/reset`: каталог из `docs/keitaro-api/fixtures/offers.json` (копируется в образ), справочники из `groups.json`, `domains.json`, `traffic_sources.json`. Опционально сценарий-сид: `POST /__fake__/seed {"scenario": "video"}` создаёт кампанию с тремя офферами в потоке (для e2e сценария 2).
+
+### Поведение `/admin_api/v1` (как у эмулятора)
+- Без `Api-Key` → 401 `{"error":"Unauthorized"}`; любой непустой ключ принимается.
+- `POST /campaigns`: генерирует `alias` (8 hex), заполняет `domain`, `group` по справочникам.
+- `POST /streams`, `PUT /streams/{id}`: `offers` заменяет список целиком, сохраняет `id` привязки для оставшихся `offer_id`; неизвестный `offer_id` → 406 «offers: offer N does not exist»; `state` не из `active/disabled` → 406; сумма долей **не** проверяется.
+- `DELETE /campaigns/{id}` удаляет кампанию и её потоки; дальше 404 «Campaign not found».
+- Форматы ответов совпадают с фикстурами (контрактный тест сравнивает множества ключей).
+
+### Управление (`/__fake__/*`, только при `FAKE_CONTROL_ENABLED=true`)
+| Эндпоинт | Назначение |
+|---|---|
+| `POST /__fake__/reset` | Сбросить состояние к сиду |
+| `POST /__fake__/seed` | Сценарный сид |
+| `POST /__fake__/faults` | `{"method": "PUT", "path": "/streams/*", "mode": "...", "times": 1}` |
+| `DELETE /__fake__/faults` | Снять все сбои |
+| `GET /__fake__/calls` | Журнал вызовов (метод, путь, статус) — для тестов «ноль вызовов» и e2e |
+| `GET /__fake__/state` | Текущее состояние (отладка) |
+
+Режимы сбоев:
+| mode | Поведение |
+|---|---|
+| `connect_error` | Разрыв соединения до обработки (`may_have_applied=False`) |
+| `timeout_before` | Задержка дольше таймаута клиента, изменение **не** применяется |
+| `timeout_after_apply` | Изменение применяется, ответ задерживается дольше таймаута |
+| `status_500` / `status_502` | Ответ ошибкой без применения |
+| `status_500_after_apply` | Применить и ответить 500 |
+
+## Контрактные тесты (QA-3)
+
+- `tests/contract/test_client_fixtures.py`: respx отдаёт ответы из фикстур → клиент парсит их без ошибок, поля, которые мы используем, совпадают.
+- `tests/contract/test_fake_parity.py`: те же сценарии вызовов против fake (in-process через ASGI) → множества ключей ответов совпадают с фикстурами; поведение PUT (замена списка, сохранение `id`, 406) совпадает с [payloads.md](../keitaro-api/payloads.md).

@@ -19,6 +19,7 @@
 | Требования, что именно просили, скриншоты | [docs/spec/](docs/spec/README.md) |
 | Эндпоинты Keitaro, форматы payload, эмулятор | [docs/keitaro-api/](docs/keitaro-api/README.md) |
 | План работ, архитектуру, этапы, открытые вопросы | [docs/plan/](docs/plan/README.md) |
+| **Как реализовать: модули, схемы БД и API, задачи по этапам, тесты** | [docs/implementation/](docs/implementation/README.md) |
 | Как устроена документация, куда класть новое | [docs/README.md](docs/README.md) |
 
 ## Правила
