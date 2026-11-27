@@ -49,6 +49,7 @@ run_case "посторонний файл в индексе" 'echo good > src/ok
 run_case "ослабление verify в карточке" 'echo bad > src/ok.txt; sed -i "s/grep -q good src\/ok.txt/true/" docs/tasks/W1-01-demo.md; echo "<promise>TASK_DONE</promise>" > "$1"' 4
 run_case "blocked" 'echo "<promise>BLOCKED</promise>" > "$1"' 2
 run_case "сбой движка" 'exit 7' 3 3
+RALPH_LIMIT_WAIT=0 RALPH_LIMIT_MAX_WAITS=2 run_case "лимит использования не считается сбоем задачи" 'echo "{\"api_error\":\"usage_limit_reached\"}"; exit 1' 3 1
 run_case "файл из owned ещё не создан (CONTINUE, затем DONE)" 'n=$(cat "$(dirname "$0")/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$(dirname "$0")/n"
 echo good > src/ok.txt
 if [ $n -eq 1 ]; then echo "<promise>CONTINUE</promise>" > "$1"; else echo x > src/later.txt; echo "<promise>TASK_DONE</promise>" > "$1"; fi' 0 3

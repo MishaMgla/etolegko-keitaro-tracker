@@ -73,6 +73,12 @@ for ((i = 1; i <= MAX_ITER; i++)); do
   raw="$LOG_DIR/iter-$i.log"; final="$LOG_DIR/iter-$i.final.txt"
   echo "[$TASK_ID] итерация $i/$MAX_ITER ($ENGINE:$MODEL)"
   rc=0; run_engine "$(render_prompt "$i" "$FEEDBACK")" "$raw" "$final" || rc=$?
+  if grep -qE 'usage_limit_reached|rate_limit_error' "$raw"; then  # лимит аккаунта — не сбой задачи: ждём и повторяем итерацию
+    limit_waits=$(( ${limit_waits:-0} + 1 ))
+    [[ $limit_waits -le ${RALPH_LIMIT_MAX_WAITS:-40} ]] || result engine_error "лимит не сбросился" 3
+    echo "[$TASK_ID] лимит использования, жду ${RALPH_LIMIT_WAIT:-600} с (попытка $limit_waits)"; sleep "${RALPH_LIMIT_WAIT:-600}"
+    i=$((i - 1)); continue
+  fi
   FEEDBACK=""
   if ! violations="$(commit_owned "wip: итерация $i")"; then
     last_reason="нарушение владения"
