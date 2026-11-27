@@ -73,7 +73,7 @@ README.md
 - [x] 3. `frontend/`: Vite React TS, Tailwind v4, `shadcn init` (без компонентов — их добавит W0-03), все npm-зависимости, eslint/prettier/vitest (jsdom, setup с jest-dom), `src/smoke.test.ts`.
 - [x] 4. `e2e/`: Playwright с `baseURL` из `E2E_BASE_URL` (по умолчанию `http://127.0.0.1:8080`), smoke-тест `test.skip` с пометкой «включит W3-06».
 - [x] 5. Черновой `README.md`. `Makefile`, `.env.example` (все переменные из `00-conventions.md`, ключ пустой, для fake — `fake-local-key` в комментарии), `.gitignore` (+ `data/`, `backups/`, `.ralph/`, `node_modules/`, `.venv/`), `.editorconfig`.
-- [ ] 6. `.github/workflows/ci.yml`: джобы `backend` (uv sync, ruff, mypy, pytest), `fake` (то же), `frontend` (npm ci, eslint, prettier --check, tsc --noEmit, vitest run). Кэш uv и npm. Джобы `types`, `e2e`, `docker` добавят W0-02, W3-06, W1-10.
+- [x] 6. `.github/workflows/ci.yml`: джобы `backend` (uv sync, ruff, mypy, pytest), `fake` (то же), `frontend` (npm ci, eslint, prettier --check, tsc --noEmit, vitest run). Кэш uv и npm. Джобы `types`, `e2e`, `docker` добавят W0-02, W3-06, W1-10.
 - [ ] 7. Прогнать `verify`.
 
 ## Тесты
