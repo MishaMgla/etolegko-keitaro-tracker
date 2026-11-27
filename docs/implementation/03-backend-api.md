@@ -84,7 +84,7 @@ StreamMutationResult = { stream: StreamView, notices: Notice[] }
 | Метод и путь | Назначение |
 |---|---|
 | `GET /health` | `{"status":"ok"}` всегда 200 |
-| `GET /health/ready` | 200 `{db: "ok", migrations: "head", last_keitaro_call}`; 503 если БД недоступна или ревизия не head |
+| `GET /health/ready` | 200 `{db: "ok", migrations: "head", last_keitaro_call}`; 503 с тем же `ReadyResponse` (статусы по компонентам) — осознанное исключение из общего формата ошибок, чтобы мониторинг видел, что именно не готово |
 | `GET /metrics` | Prometheus text |
 | `GET /api/system/status` | `{version, profile, keitaro_base_url, db, migration_revision, last_keitaro_call, errors_24h: {backend, frontend}}` |
 | `GET /api/system/errors?source=&request_id=&cursor=&limit=50` | `{items, next_cursor}` |
