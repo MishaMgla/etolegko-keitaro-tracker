@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 1 |
 | Сложность | L (ревью gpt-6.2-sol обязательно) |
 | Требования PRD | ED-4 |
@@ -38,7 +38,7 @@ backend/tests/unit/test_merge.py
 
 ## План
 
-- [ ] 1. `parse_remote`: проблемы `duplicates` (повтор `offer_id` в сыром списке), `invalid_state` (не `active`/`disabled`), `not_landings`; при дублях в результат идёт первая строка.
+- [x] 1. `parse_remote`: проблемы `duplicates` (повтор `offer_id` в сыром списке), `invalid_state` (не `active`/`disabled`), `not_landings`; при дублях в результат идёт первая строка.
 - [ ] 2. `merge` шаги 1–3 (новая база, членство черновика с правилом `disabled`, новые офферы в конец).
 - [ ] 3. `needs_recompute` = отличия по членству или pin **или** `normalize_pending`; если пересчёт не нужен — `D.share := B.share`.
 - [ ] 4. `base_changed` и `external_changes` (что изменилось в базе, для события истории).

@@ -7,6 +7,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
+_REMOTE_STATES = ("active", "disabled")
+
 
 @dataclass(frozen=True)
 class BindingState:
@@ -57,8 +59,32 @@ class RawStream:
 
 
 def parse_remote(raw: RawStream) -> tuple[list[RemoteOffer], list[str]]:
-    """Офферы и проблемы потока: `duplicates`, `invalid_state`, `not_landings`."""
-    raise NotImplementedError
+    """Офферы и проблемы потока: `duplicates`, `invalid_state`, `not_landings`.
+
+    Каждая проблема перечисляется один раз. Из повторов одного `offer_id` остаётся первая строка.
+    Строка с неизвестным `state` не выбрасывается (иначе слияние сочло бы оффер удалённым в Keitaro),
+    а возвращается как `disabled`: только чтение, доля как в Keitaro. Поток при этом проблемный.
+    """
+    offers: dict[int, RemoteOffer] = {}
+    duplicated = False
+    invalid_state = False
+    for row in raw.offers:
+        state: Literal["active", "disabled"] = "active" if row.get("state") == "active" else "disabled"
+        if row.get("state") not in _REMOTE_STATES:
+            invalid_state = True
+        offer_id = row["offer_id"]
+        if offer_id in offers:
+            duplicated = True
+            continue
+        offers[offer_id] = RemoteOffer(
+            offer_id=offer_id, state=state, share=row["share"], binding_id=row["id"]
+        )
+    found = (
+        ("duplicates", duplicated),
+        ("invalid_state", invalid_state),
+        ("not_landings", raw.schema != "landings"),
+    )
+    return list(offers.values()), [problem for problem, present in found if present]
 
 
 def merge(
