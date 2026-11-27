@@ -80,7 +80,7 @@ function CatalogFooter({ searchSyncedAt, refreshing, onRefresh }: CatalogFooterP
       <div aria-live="polite" className="min-w-0 text-xs text-muted-foreground">
         <p>{summary}</p>
         {status.data?.last_error && (
-          <p className="break-words text-destructive">
+          <p className="line-clamp-2 break-all text-destructive">
             Ошибка последнего обновления: {status.data.last_error}
           </p>
         )}
@@ -204,7 +204,7 @@ export function OfferCombobox({ value, onChange, excludeStreamId, invalid = fals
           aria-label="Выбор оффера"
           className="max-h-(--radix-popover-content-available-height) w-(--radix-popover-trigger-width) max-w-[calc(100vw-1rem)] min-w-[min(20rem,calc(100vw-1rem))] gap-0 overflow-y-auto p-0"
         >
-          <Command shouldFilter={false} label="Поиск оффера" className="min-h-24">
+          <Command shouldFilter={false} label="Поиск оффера" className="min-h-36">
             <CommandInput
               ref={inputRef}
               value={search}

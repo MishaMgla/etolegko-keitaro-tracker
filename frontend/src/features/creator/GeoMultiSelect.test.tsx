@@ -114,14 +114,15 @@ describe('GeoMultiSelect', () => {
     expect(onChange).toHaveBeenLastCalledWith(['AT']);
   });
 
-  it('выбирает мышью несколько стран по порядку', async () => {
+  it('выбирает мышью несколько стран по порядку и оставляет фокус в поиске', async () => {
     const { user, open, onChange } = setup();
-    await open();
+    const input = await open();
 
     await user.click(option(/Германия/));
     await user.click(option(/Австралия/));
 
     expect(onChange).toHaveBeenLastCalledWith(['DE', 'AU']);
+    expect(input).toHaveFocus();
   });
 
   it('повторный выбор не дублирует страну', async () => {

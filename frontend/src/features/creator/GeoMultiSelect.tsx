@@ -53,6 +53,7 @@ export function GeoMultiSelect({ value, onChange, invalid = false, id }: GeoMult
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const removeButtons = useRef(new Map<string, HTMLButtonElement>());
   const matches = searchCountries(search);
 
@@ -68,6 +69,8 @@ export function GeoMultiSelect({ value, onChange, invalid = false, id }: GeoMult
       onChange([...value, code]);
     }
     setSearch('');
+    // Щелчок мышью уводит фокус на список: возвращаем его, чтобы можно было печатать дальше.
+    inputRef.current?.focus();
   }
 
   function remove(code: string) {
@@ -145,6 +148,7 @@ export function GeoMultiSelect({ value, onChange, invalid = false, id }: GeoMult
         >
           <Command shouldFilter={false} label="Поиск страны" className="min-h-0">
             <CommandInput
+              ref={inputRef}
               value={search}
               onValueChange={setSearch}
               onKeyDown={handleSearchKeyDown}
