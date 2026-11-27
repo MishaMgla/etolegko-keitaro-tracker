@@ -44,7 +44,7 @@ backend/tests/api/__init__.py
 - [x] 1. Чистый ASGI `RequestContextMiddleware`: валидация входящего `X-Request-ID` (UUID) или генерация, `structlog.contextvars`, заголовок в ответе, лог `http_request` (`method`, `path` без query, `status`, `duration_ms`), уровень ERROR для 5xx.
 - [x] 2. `OriginCheckMiddleware` для POST/PUT/PATCH/DELETE на `/api/*`: `Origin` обязателен и входит в `settings.allowed_origins`, иначе 403 `origin_forbidden`.
 - [x] 3. Обработчики: `DomainError` → `ErrorResponse`; `RequestValidationError` → 422 с `errors[].field` (`loc` без `body` через точку); прочие → 500 `internal_error` без трейсбека в ответе, ERROR-лог с трейсбеком, `record_error`.
-- [ ] 4. Тесты (на тестовом приложении с временными роутами), `verify`.
+- [x] 4. Тесты (на тестовом приложении с временными роутами), `verify`.
 
 ## Тесты
 
@@ -71,11 +71,11 @@ backend/tests/api/__init__.py
 
 ## Критерии приёмки
 
-- [ ] Все тесты из «Тесты» существуют и проходят.
-- [ ] `verify` проходит целиком.
-- [ ] Изменены только файлы из «Владеет».
-- [ ] Middleware — чистый ASGI (не `BaseHTTPMiddleware`).
-- [ ] Ни один ответ не содержит трейсбек или текст исключения необработанной ошибки.
+- [x] Все тесты из «Тесты» существуют и проходят.
+- [x] `verify` проходит целиком.
+- [x] Изменены только файлы из «Владеет».
+- [x] Middleware — чистый ASGI (не `BaseHTTPMiddleware`).
+- [x] Ни один ответ не содержит трейсбек или текст исключения необработанной ошибки.
 
 ## Блокеры
 
@@ -86,3 +86,4 @@ _(пусто)_
 - итерация 1: `RequestContextMiddleware` с access-логом `http_request` и тестами; дальше — проверка Origin.
 - итерация 1: проверка `Origin` для изменяющих запросов на `/api/*` с тестами; дальше — обработчики ошибок.
 - итерация 1: обработчики `DomainError`, валидации, HTTP-ошибок фреймворка (сверх плана: 404/405 тоже в `ErrorResponse`) и 500 с `record_error`, тесты; дальше — проверка `verify` и критериев.
+- итерация 1: `verify` проходит (206 тестов, ruff, mypy), весь набор бэкенда — 402 passed, критерии отмечены; задача готова.
