@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Оркестратор: после merge.sh --promote отметить задачи done в main, запушить, убрать worktree и ветки задач.
-# Использование: accept.sh W0-01[,W0-02...]
+# Использование: accept.sh <RUN_DIR> W0-01[,W0-02...]  — отмечает done только задачи, чей принятый SHA уже в main
 set -euo pipefail
 ROOT="$(git rev-parse --show-toplevel)"; cd "$ROOT"; TM="scripts/ralph/taskmeta.py"
 [[ "$(git branch --show-current)" == main ]] || git checkout -q main
-IFS=',' read -ra ids <<<"$1"
+RUN="$1"; IFS=',' read -ra ids <<<"$2"
+for id in "${ids[@]}"; do
+  sha="$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["sha"] if d.get("result")=="review" else "")' "$RUN/$id.json")"
+  [[ -n "$sha" ]] && git merge-base --is-ancestor "$sha" main || { echo "$id: принятый SHA не в main — не отмечаю" >&2; exit 66; }
+done
 for id in "${ids[@]}"; do
   f="$(ls docs/tasks/"$id"-*.md)"; python3 -I "$TM" set-status "$f" done; git add "$f"
 done
