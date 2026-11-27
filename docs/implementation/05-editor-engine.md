@@ -43,7 +43,14 @@ class MergeResult:
     needs_recompute: bool            # есть отличия по членству или pin
     duplicates: list[int]            # offer_id, встретившиеся в K больше одного раза
 
-def merge(local: Sequence[BindingState], remote: Sequence[RemoteOffer], offer_names: Mapping[int, str]) -> MergeResult
+@dataclass(frozen=True)
+class RawStream:             # сырой ответ Keitaro по потоку ДО любой валидации и преобразований
+    stream_id: int; schema: str; offers: list[dict]   # offers как пришли: возможны дубли, неизвестные state
+
+def parse_remote(raw: RawStream) -> tuple[list[RemoteOffer], list[str]]   # (офферы, проблемы: "duplicates"|"invalid_state"|"not_landings")
+
+def merge(local: Sequence[BindingState], remote: Sequence[RemoteOffer], offer_names: Mapping[int, str],
+          normalize_pending: bool) -> MergeResult
 ```
 
 Шаги 1–5 из features.md: `disabled` из K перекрывает оба слоя (доля из K, pin снят); `needs_recompute` = отличия по членству/pin **или** выровненные пользователем доли (`D.share ≠ старая B.share` при неизменном членстве). Если `needs_recompute`, вызывающий сервис применяет `shares.recompute` к активным строкам черновика, иначе `share := base_share`. Каждая строка таблицы переходов — отдельный параметризованный тест.
@@ -71,12 +78,13 @@ def as_set(offers) -> frozenset[tuple[int, str, int]]   # сравнение K/�
 
 ```python
 class CampaignLocks:
-    def try_acquire(self, campaign_id: int) -> asyncio.Lock   # немедленный отказ, без ожидания
+    async def try_acquire(self, campaign_id: int) -> asyncio.Lock   # немедленный отказ (LockBusy), без ожидания
     async def acquire_wait(self, campaign_id: int, timeout: float) -> asyncio.Lock   # только для Create
+    def release(self, campaign_id: int) -> None
     in_flight_pushes: set[int]                                  # id записей stream_pushes, выполняемых сейчас (индикация)
 ```
 
-- `try_acquire`: `lock = self._locks.setdefault(id, asyncio.Lock())`; `if lock.locked(): raise Conflict`; `await lock.acquire()` — на свободном замке `acquire` не уступает управление (быстрый путь asyncio), поэтому между проверкой и захватом нет точки переключения. Освобождение — в `finally`.
+- `try_acquire` (async): `lock = self._locks.setdefault(id, asyncio.Lock())`; `if lock.locked(): raise LockBusy`; `await lock.acquire()` — на свободном замке `acquire` не уступает управление (быстрый путь asyncio), поэтому между проверкой и захватом нет точки переключения. Освобождение — в `finally`.
 - Под блокировкой кампании работают: `sync.fetch`, `publisher.push/recheck`, и `creator` **после получения ID кампании** до сохранения в БД (иначе карточка могла бы импортировать полусозданную кампанию, которая затем откатится).
 - Локальные действия редактора блокировку не берут: каждое — одна `write_tx`, SQLite сериализует писателей. Внутри транзакции проверяется отсутствие `pending` записи. Fetch читает черновик **внутри** своей `write_tx` после HTTP, поэтому видит все локальные правки.
 - Источник истины о незавершённой публикации — запись в БД; `in_flight_pushes` только отличает «выполняется сейчас» от «брошена».
@@ -135,7 +143,9 @@ async def fetch(campaign_id):
 
 Создаватор после создания вызывает ту же функцию применения (без HTTP) с ответами `create_stream`.
 
-### `services/publisher.py` — Push и восстановление
+### `services/publisher.py` и `services/recovery.py` — Push и восстановление
+
+Код разделён на два модуля: `publisher.py` — обычная публикация (T1, проверка, PUT, подтверждение, исходы без неоднозначности); `recovery.py` — `recover`, `recheck`, `resolve_from_list` (для Fetch). Publisher при неоднозначной ошибке ставит `ambiguous_at` и вызывает `recovery.recover(push_id)`. Общие функции `confirm` и `finish` живут в `publisher.py` и импортируются `recovery.py`.
 
 Поведение и таблица исходов по фазам — [features.md](../plan/features.md#push). Код:
 

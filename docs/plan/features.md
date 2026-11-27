@@ -126,7 +126,7 @@
 |---|---|---|
 | GET (шаг 4) | любая (401, 5xx, таймаут, сеть) | `failed` — ничего не отправляли; 502, можно повторить |
 | GET (шаг 4) | 404 | поток `deleted_in_keitaro`, `failed` с кодом `stream_deleted`, только чтение |
-| GET (шаг 4) | дубли, не `landings`, неизвестный state | `failed`, поток помечается проблемным, 422 |
+| GET (шаг 4) | дубли, не `landings`, неизвестный state | `failed`, поток помечается проблемным (`readonly_reason`), 409 `stream_readonly` |
 | PUT (шаг 5) | соединение не установлено (запрос не ушёл) | `failed`, можно повторить |
 | PUT (шаг 5) | 401 / 403 | `failed` (`keitaro_auth_failed`), 502 |
 | PUT (шаг 5) | 404 | поток `deleted_in_keitaro`, `failed` (`stream_deleted`) |

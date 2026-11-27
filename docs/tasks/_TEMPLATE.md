@@ -46,9 +46,17 @@
 
 ## verify
 
+Только локальные офлайн-команды, каждая в своём подшелле `( … )`. Блок ровно один.
+
 ```bash verify
-cd backend && uv run pytest tests/... -q
-cd backend && uv run ruff check app tests && uv run mypy app
+(cd backend && uv run pytest tests/... -q)
+(cd backend && uv run ruff check app tests && uv run mypy app)
+```
+
+Проверки с Docker или сетью (необязательный блок, запускает оркестратор):
+
+```bash verify-orchestrator
+docker compose config -q
 ```
 
 ## Критерии приёмки

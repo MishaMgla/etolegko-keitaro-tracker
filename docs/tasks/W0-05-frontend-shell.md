@@ -1,0 +1,89 @@
+# W0-05 Каркас фронта и тестовый стенд
+
+| | |
+|---|---|
+| Статус | todo |
+| Волна | 0 (после W0-04) |
+| Сложность | M |
+| Требования PRD | OBS-2 (фронт), NFR-10 |
+| Задачи техплана | T1.10 |
+
+## Контекст
+
+После этой задачи несколько фронтовых задач пойдут параллельно, каждая в своей папке `src/features/<feature>/`. Им нужен общий каркас: маршруты, макет, компоненты shadcn, типизированный API-клиент с `X-Request-ID`, тонкие хуки TanStack Query на все эндпоинты, тестовая обвязка (MSW, фабрики данных по типам из `schema.d.ts`).
+
+**Прочитай перед началом:**
+- `AGENTS.md`
+- `docs/implementation/06-frontend.md` (целиком)
+- `docs/implementation/03-backend-api.md` (модели ответа, коды ошибок)
+- `frontend/src/api/schema.d.ts` (сгенерирован в W0-03)
+
+## Цель
+
+Приложение открывается, навигация между заглушками страниц работает, API-клиент и хуки покрыты тестами, тестовая обвязка готова для фич.
+
+## Владеет
+
+- `frontend/src/main.tsx`, `src/App.tsx`, `src/routes.tsx`, `src/index.css`
+- `frontend/src/components/Layout.tsx`, `src/components/CopyButton.tsx`, `src/components/ui/**` (через `npx shadcn add`)
+- `frontend/src/api/{client,errors,query-client,types}.ts`, `src/api/hooks/**`
+- `frontend/src/lib/{request-id,countries,format}.ts`
+- **Заглушки с итоговыми сигнатурами** (реализуют W1-11 и W3-06): `frontend/src/lib/logger.ts` (`initLogger()`, `report(entry)`), `frontend/src/lib/sentry.ts` (`initSentry()`), `frontend/src/components/ErrorBoundary.tsx` (`<ErrorBoundary>` — пока просто рендерит детей). `main.tsx` уже вызывает `initLogger()` и `initSentry()`, `Layout` оборачивает `<Outlet />` в `<ErrorBoundary>`, `api/client.ts` вызывает `report()` на `ApiError` со статусом ≥ 500 или 0.
+- `frontend/src/features/{creator,campaigns,editor,system}/*Page.tsx` (заглушки «Скоро здесь будет …»)
+- `frontend/src/test/{setup,render,msw,factories}.ts(x)`
+- `frontend/vite.config.ts` (proxy `/api`, `/health` → `http://localhost:8000`)
+
+## Контракт
+
+- `src/api/types.ts` — реэкспорт типов из `schema.d.ts` под короткими именами (`CampaignView`, `StreamView`, `OfferRow`, `Notice`, `StreamMutationResult`, …).
+- `src/api/client.ts` — `request<T>(method, path, body?)`: генерирует `X-Request-ID`, бросает `ApiError`; `lastRequestId()` для экрана ошибки.
+- `src/api/errors.ts` — `class ApiError { status, code, detail, requestId, errors, context }`; `isApiError()`.
+- `src/api/query-client.ts` — `QueryClient` с глобальными настройками из `06-frontend.md` (`refetchOnWindowFocus: false`, ретраи).
+- `src/api/hooks/` — по хуку на эндпоинт: `useCampaigns`, `useCampaign(id)`, `useFetchCampaign`, `useCreateCampaign`, `useOffers(q, excludeStreamId)`, `useOffersStatus`, `useRefreshOffers`, `useCatalog`, `useStreamAction(streamId)` (add/remove/restore/pin/unpin/normalize/cancel), `usePush`, `useRecheck`, `useStreamEvents`, `useSystemStatus`, `useSystemErrors`. Мутации редактора обновляют `["campaign", id]` через `setQueryData`, при ошибке — `invalidateQueries`.
+- `src/test/render.tsx` — `renderWithProviders(ui, {route})` (Router + **новый `QueryClient` на каждый тест** с `retry: false` + Toaster).
+- `src/test/msw.ts` — сервер MSW и обработчики по умолчанию для **каждого** эндпоинта `03-backend-api.md` (возвращают данные из `factories.ts`); `server.resetHandlers()` после каждого теста; хелпер `failWith(method, path, status, code)` для ошибок; счётчик вызовов `callsTo(method, path)`.
+- `src/test/factories.ts` — `makeCampaignView`, `makeStreamView`, `makeOfferRow`, `makeNotice`, `makeApiErrorBody` с переопределением полей.
+- `src/lib/countries.ts` — список стран (код, русское название), тот же, что `backend/app/countries.py`.
+
+## План
+
+- [ ] 1. `npx shadcn add` для компонентов из `06-frontend.md`.
+- [ ] 2. Маршруты, `Layout` (навигация, индикатор профиля из `useSystemStatus`, `<Toaster />`, `<ErrorBoundary>` вокруг `<Outlet />`), заглушки страниц, заглушки `logger.ts`/`sentry.ts`/`ErrorBoundary.tsx` и их вызовы в точках сборки.
+- [ ] 3. `api/` — клиент, ошибки, query client, типы, все хуки.
+- [ ] 4. `lib/` — request-id, countries, format (даты, доли «33 → 25»).
+- [ ] 5. Тестовая обвязка: setup (jest-dom, MSW lifecycle), render, msw, factories.
+- [ ] 6. Тесты, `verify`.
+
+## Тесты
+
+- `src/api/client.test.ts`: заголовок `X-Request-ID` — UUID и разный у двух запросов; ответ 409 с телом ошибки → `ApiError` с `code`, `requestId`, `errors`, `context`; сетевая ошибка → `ApiError{status:0, code:"network_error"}`; 204 → `undefined`.
+- `src/api/hooks/stream-action.test.tsx`: успешная мутация заменяет поток в кэше `["campaign", id]`; ошибка 409 инвалидирует `["campaign", id]` (MSW считает повторный GET).
+- `src/components/Layout.test.tsx`: навигация на все четыре страницы; индикатор профиля показывает `fake` из MSW.
+- `src/lib/format.test.ts`: `formatShareChange(33, 25)` → `"33 → 25"`; одинаковые → `"25"`.
+- `src/lib/countries.test.ts`: 249 кодов, уникальны, есть `AU` → «Австралия».
+- `src/test/harness.test.tsx`: дымовой тест стенда — `renderWithProviders` рендерит компонент с хуком; MSW-обработчик по умолчанию отвечает для каждого эндпоинта; `failWith` возвращает тело ошибки; `callsTo` считает; кэш не протекает между двумя тестами.
+
+## verify
+
+```bash verify
+(cd frontend && npx vitest run)
+(cd frontend && npx tsc --noEmit && npx eslint . && npx prettier --check .)
+(cd frontend && npx vite build)
+```
+
+## Критерии приёмки
+
+- [ ] Все тесты из «Тесты» существуют и проходят.
+- [ ] `verify` проходит целиком.
+- [ ] Изменены только файлы из «Владеет».
+- [ ] Хук есть для каждого эндпоинта `03-backend-api.md`, типы — только из `schema.d.ts` (ручных дублей моделей нет).
+- [ ] `refetchOnWindowFocus` выключен глобально (проверено тестом или явной проверкой конфигурации в `client.test.ts`).
+- [ ] Все тексты UI на русском.
+
+## Блокеры
+
+_(пусто)_
+
+## Журнал
+
+_(пусто)_
