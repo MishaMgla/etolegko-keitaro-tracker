@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 1 |
 | Сложность | M |
 | Требования PRD | OBS-7 (клиентская часть), OBS-2 |
@@ -40,10 +40,10 @@ frontend/src/components/ErrorBoundary.test.tsx
 
 ## План
 
-- [ ] 1. Очередь ≤ 50 (вытеснение старых), fingerprint, `count`, обрезка до 4 КБ.
-- [ ] 2. Флаш каждые 2 с и при `visibilitychange=hidden` (`sendBeacon`, если есть); пачка ≤ 20 записей и ≤ 48 КБ JSON.
-- [ ] 3. Ошибка отправки → пачка отбрасывается, без `report`; в dev — `console.warn`.
-- [ ] 4. `initLogger`: `window.onerror`, `unhandledrejection`.
+- [x] 1. Очередь ≤ 50 (вытеснение старых), fingerprint, `count`, обрезка до 4 КБ.
+- [x] 2. Флаш каждые 2 с и при `visibilitychange=hidden` (`sendBeacon`, если есть); пачка ≤ 20 записей и ≤ 48 КБ JSON.
+- [x] 3. Ошибка отправки → пачка отбрасывается, без `report`; в dev — `console.warn`.
+- [x] 4. `initLogger`: `window.onerror`, `unhandledrejection`.
 - [ ] 5. `ErrorBoundary`: экран «Что-то пошло не так», кнопка «Перезагрузить», код последнего запроса (`lastRequestId()`), `report()` в `componentDidCatch`.
 - [ ] 6. Тесты (fake timers + MSW), `verify`.
 
@@ -81,4 +81,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+- итерация 1: пункты 1–4 — `logger.ts` и `logger.test.ts` (поле осталось `request_id`, как в сигнатуре волны 0 и в `client.ts`, а не `requestId` из «Контракта»); дальше `ErrorBoundary`.
