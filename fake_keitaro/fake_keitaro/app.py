@@ -1,6 +1,8 @@
 """Приложение fake Keitaro."""
 
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
@@ -40,6 +42,13 @@ async def _handle_http_error(request: Request, error: Exception) -> Response:
     return await http_exception_handler(request, error)
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    yield
+    # Отложенные применения не должны переживать приложение.
+    app.state.fake.faults.reset()
+
+
 def _control_enabled_from_env() -> bool:
     return os.environ.get("FAKE_CONTROL_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 
@@ -51,7 +60,7 @@ def create_app(seed_dir: Path | None = None, control_enabled: bool | None = None
     (по умолчанию `fake_keitaro/seed`). `control_enabled` включает `/__fake__/*`; если не задан,
     берётся из переменной окружения `FAKE_CONTROL_ENABLED`.
     """
-    app = FakeKeitaroApp(title="fake-keitaro")
+    app = FakeKeitaroApp(title="fake-keitaro", lifespan=_lifespan)
     app.state.fake = FakeState(load_catalog(seed_dir))
     app.state.control_enabled = _control_enabled_from_env() if control_enabled is None else control_enabled
     app.add_exception_handler(ApiError, _handle_api_error)

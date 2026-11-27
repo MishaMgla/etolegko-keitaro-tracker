@@ -14,6 +14,8 @@ CONTROL_ROUTES = [
     ("POST", "/__fake__/seed"),
     ("GET", "/__fake__/calls"),
     ("GET", "/__fake__/state"),
+    ("POST", "/__fake__/faults"),
+    ("DELETE", "/__fake__/faults"),
 ]
 
 
@@ -66,7 +68,8 @@ async def test_reset_and_seed_video(client: httpx.AsyncClient) -> None:
 
     assert (await client.post("/__fake__/reset")).status_code == 200
 
-    assert (await client.get("/__fake__/state")).json() == {"campaigns": [], "streams": []}
+    empty: dict[str, list[object]] = {"campaigns": [], "streams": [], "faults": []}
+    assert (await client.get("/__fake__/state")).json() == empty
     assert (await client.get(f"{API}/campaigns")).json() == []
     # ID снова с начала.
     assert (await create_campaign(client))["id"] == 1000

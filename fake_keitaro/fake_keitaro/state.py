@@ -8,6 +8,7 @@ import copy
 from dataclasses import asdict, dataclass
 from itertools import count
 
+from fake_keitaro.faults import FaultRegistry
 from fake_keitaro.seed import Catalog, JsonObject
 
 CAMPAIGN_ID_START = 1000
@@ -28,14 +29,16 @@ class CallRecord:
 
 
 class FakeState:
-    """Кампании, потоки, счётчики ID и журнал вызовов поверх неизменяемого каталога."""
+    """Кампании, потоки, счётчики ID, журнал вызовов и сбои поверх неизменяемого каталога."""
 
     def __init__(self, catalog: Catalog) -> None:
         self.catalog = catalog
+        self.faults = FaultRegistry()
         self.reset()
 
     def reset(self) -> None:
-        """Вернуть состояние к сиду: без кампаний и вызовов, ID — с начала."""
+        """Вернуть состояние к сиду: без кампаний, вызовов и сбоев, ID — с начала."""
+        self.faults.reset()
         self.campaigns: dict[int, JsonObject] = {}
         self.streams: dict[int, JsonObject] = {}
         self.calls: list[CallRecord] = []
