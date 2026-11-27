@@ -37,8 +37,10 @@ def sanitize(value: Any) -> Any:
     return value
 
 
-def _sanitize_event(_logger: WrappedLogger, _method: str, event_dict: EventDict) -> EventDict:
-    return {key: MASK if _is_secret_key(key) else sanitize(item) for key, item in event_dict.items()}
+def sanitize_processor(_logger: WrappedLogger, _method: str, event_dict: EventDict) -> EventDict:
+    """Процессор structlog: всё событие целиком проходит через `sanitize`."""
+    clean: EventDict = sanitize(dict(event_dict))
+    return clean
 
 
 class _StdoutLogger:
@@ -54,22 +56,29 @@ def _stdout_logger_factory(*_args: Any) -> _StdoutLogger:
     return _StdoutLogger()
 
 
-def configure_logging(settings: Settings) -> None:
-    renderer: Processor = (
-        structlog.processors.JSONRenderer()
-        if settings.log_format == "json"
-        # Трейсбек уже стал строкой в `format_exc_info`.
-        else structlog.dev.ConsoleRenderer(colors=False, exception_formatter=structlog.dev.plain_traceback)
+def _event_processors() -> list[Processor]:
+    """Общая часть цепочки: контекст, уровень, время, трейсбек строкой и только потом санитайзер."""
+    return [
+        structlog.contextvars.merge_contextvars,
+        structlog.processors.add_log_level,
+        structlog.processors.TimeStamper(fmt="iso", utc=True),
+        structlog.processors.format_exc_info,
+        sanitize_processor,
+    ]
+
+
+def _renderer(log_format: str) -> Processor:
+    if log_format == "json":
+        return structlog.processors.JSONRenderer()
+    # Трейсбек уже стал строкой в `format_exc_info`.
+    return structlog.dev.ConsoleRenderer(
+        colors=sys.stdout.isatty(), exception_formatter=structlog.dev.plain_traceback
     )
+
+
+def configure_logging(settings: Settings) -> None:
     structlog.configure(
-        processors=[
-            structlog.contextvars.merge_contextvars,
-            structlog.processors.add_log_level,
-            structlog.processors.TimeStamper(fmt="iso", utc=True),
-            structlog.processors.format_exc_info,
-            _sanitize_event,
-            renderer,
-        ],
+        processors=[*_event_processors(), _renderer(settings.log_format)],
         wrapper_class=structlog.make_filtering_bound_logger(settings.log_level.lower()),
         logger_factory=_stdout_logger_factory,
         cache_logger_on_first_use=False,
