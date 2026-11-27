@@ -9,12 +9,25 @@ __pycache__/
 .venv/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
 *.db
 *.sqlite3
 
 # node
 node_modules/
 dist/
+coverage/
+*.tsbuildinfo
+
+# playwright
+test-results/
+playwright-report/
+blob-report/
 
 # os / editors
 .DS_Store
@@ -23,6 +36,7 @@ dist/
 
 # local data (sqlite, logs)
 data/
+backups/
 *.db-wal
 *.db-shm
 
