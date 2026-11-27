@@ -1,0 +1,77 @@
+# W2-06 Health, статус, запись ошибок
+
+| | |
+|---|---|
+| Статус | todo |
+| Волна | 2 |
+| Сложность | M |
+| Требования PRD | OBS-5, OBS-6, OBS-9 (API) |
+| Задачи техплана | T1.9, T5.5 (бэкенд) |
+
+## Контекст
+
+Проверки живости и готовности, сводка состояния системы для UI и журнал ошибок `error_events`, в который пишут обработчики ошибок бэкенда (W1-03) и приём ошибок фронта (W2-07). Ни один из этих эндпоинтов не вызывает Keitaro.
+
+**Прочитай перед началом:**
+- `AGENTS.md`
+- `docs/implementation/07-observability.md` — «Health»
+- `docs/implementation/03-backend-api.md` — «Система»
+- `docs/implementation/02-data-model.md` — `error_events`, `meta`
+- `backend/app/services/system.py`, `backend/app/api/{health,system}.py`, тестовый стенд
+
+## Цель
+
+`/health`, `/health/ready`, `/api/system/status`, `/api/system/errors` работают; `record_error` и очистка старых записей реализованы.
+
+## Владеет
+
+- `backend/app/services/system.py`, `backend/app/api/health.py`, `backend/app/api/system.py`
+- `backend/tests/integration/test_system.py`, `backend/tests/api/test_system_api.py`
+
+## Контракт
+
+Сигнатуры из W0-03: `record_error(source, level, message, *, stack=None, request_id=None, path=None, user_agent=None, context=None, count=1)`, `status()`, `list_errors(source, request_id, cursor, limit)`, `purge_old_errors()`, `start_retention_task(app)`.
+
+## План
+
+- [ ] 1. `record_error`: санитайзер, обрезка до 4 КБ, fingerprint, своя короткая `write_tx`; при ошибке БД — только лог (не бросает).
+- [ ] 2. `/health` без БД; `/health/ready` — `SELECT 1` + ревизия Alembic == head (503 иначе), `last_keitaro_call` из `meta`.
+- [ ] 3. `status()` — версия, профиль, URL Keitaro, БД, ревизия, последний вызов Keitaro, `errors_24h` по источникам (по `created_at`).
+- [ ] 4. `list_errors` — фильтры на сервере, курсор; `purge_old_errors` (старше 7 дней); фоновая задача раз в час + при старте.
+- [ ] 5. Тесты, `verify`.
+
+## Тесты
+
+`tests/integration/test_system.py`:
+- `record_error` пишет строку с `request_id`; секрет в `message` вырезан; сообщение 10 КБ обрезано до 4 КБ; сбой БД (инъекция) → не бросает, событие в логе;
+- `errors_24h` точен при 1200 записях (часть старше суток через `clock`);
+- `purge_old_errors` удаляет старше 7 дней и оставляет свежие;
+- `list_errors(request_id=…)` находит ровно свои записи; курсор отдаёт все без пропусков.
+
+`tests/api/test_system_api.py`:
+- `/health` → 200 без обращения к БД (БД закрыта в тесте);
+- `/health/ready` → 200; после ручной смены `alembic_version` на старую → 503;
+- `/api/system/status` — поля по схеме;
+- `/health`, `/health/ready`, `/api/system/*` → ноль вызовов Keitaro (`keitaro_mock.calls == []`, OBS-6).
+
+## verify
+
+```bash verify
+(cd backend && uv run pytest tests/integration/test_system.py tests/api/test_system_api.py -q)
+(cd backend && uv run ruff check app tests && uv run mypy app)
+```
+
+## Критерии приёмки
+
+- [ ] Все тесты из «Тесты» существуют и проходят.
+- [ ] `verify` проходит целиком.
+- [ ] Изменены только файлы из «Владеет».
+- [ ] `record_error` никогда не бросает исключение наружу.
+
+## Блокеры
+
+_(пусто)_
+
+## Журнал
+
+_(пусто)_

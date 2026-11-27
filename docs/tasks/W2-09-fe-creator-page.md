@@ -1,0 +1,69 @@
+# W2-09 Фронт: страница создаватора
+
+| | |
+|---|---|
+| Статус | todo |
+| Волна | 2 |
+| Сложность | M |
+| Требования PRD | CR-1, CR-2, CR-5, CR-6 (UI), UX-1, UX-2 (база) |
+| Задачи техплана | T2.7 |
+
+## Контекст
+
+Форма из макета ТЗ: имя, гео, оффер и блок «Дополнительно» с доменом, группой и источником. Компоненты выбора стран и офферов готовы (W1-12). Бэкенд для `POST /api/campaigns` появится в W3-02 — здесь работа идёт против MSW по контракту `schema.d.ts`.
+
+**Прочитай перед началом:**
+- `AGENTS.md`
+- `docs/spec/assets/03-creator-form-mockup.png` (макет)
+- `docs/implementation/06-frontend.md` — «Создаватор», «Адаптивность и доступность»
+- `docs/implementation/03-backend-api.md` — `POST /api/campaigns`, коды ошибок
+- `frontend/src/features/creator/{GeoMultiSelect,OfferCombobox}.tsx`, `frontend/src/api/hooks/`, `frontend/src/test/*`
+
+## Цель
+
+Страница `/create` создаёт кампанию, показывает ошибки у полей и результат с URL и переходом в редактор.
+
+## Владеет
+
+- `frontend/src/features/creator/CreateCampaignPage.tsx`, `frontend/src/features/creator/CreateCampaignPage.test.tsx`
+
+## План
+
+- [ ] 1. Форма react-hook-form + zod (`name` trim ≥ 1, `geo` ≥ 1, `offer` обязателен); блок «Дополнительно» (Collapsible) с селектами из `useCatalog`, значения по умолчанию из `defaults`, подсказка, если по умолчанию пусто.
+- [ ] 2. Отправка `useCreateCampaign`; кнопка заблокирована и со спиннером во время запроса.
+- [ ] 3. Ошибки: 422 → `errors[].field` у полей (`geo.0` → поле гео); 502 → Alert с `detail`, кодом запроса, и, если есть, `context.campaign_id` + «откат выполнен / не выполнен» и `context.may_exist`.
+- [ ] 4. Успех: карточка с URL (CopyButton) и кнопкой «Открыть в редакторе» (`/campaigns/:id`).
+- [ ] 5. Адаптивность (одна колонка < 640 px), подписи полей, фокус на первом поле с ошибкой.
+- [ ] 6. Тесты, `verify`.
+
+## Тесты
+
+`CreateCampaignPage.test.tsx` (MSW):
+- пустая отправка → ошибки у трёх полей без запроса к API;
+- 422 с `errors: [{field: "geo.0", …}]` → сообщение у поля гео, фокус на нём;
+- во время запроса кнопка `disabled`; двойной клик → один запрос (`callsTo("POST","/api/campaigns") === 1`);
+- успех → URL и ссылка на `/campaigns/<id>`;
+- 502 с `context.rolled_back=false` и `campaign_id` → в Alert ID кампании и «откат не выполнен»;
+- значения по умолчанию из `GET /api/catalog` подставлены в «Дополнительно»; изменённый домен уходит в теле запроса.
+
+## verify
+
+```bash verify
+(cd frontend && npx vitest run src/features/creator/CreateCampaignPage.test.tsx)
+(cd frontend && npx tsc --noEmit && npx eslint src/features/creator)
+```
+
+## Критерии приёмки
+
+- [ ] Все тесты из «Тесты» существуют и проходят.
+- [ ] `verify` проходит целиком.
+- [ ] Изменены только файлы из «Владеет».
+- [ ] Тексты на русском; все поля с подписями; работает с клавиатуры.
+
+## Блокеры
+
+_(пусто)_
+
+## Журнал
+
+_(пусто)_

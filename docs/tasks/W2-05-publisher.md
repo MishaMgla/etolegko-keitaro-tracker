@@ -1,0 +1,84 @@
+# W2-05 Публикация: обычный путь
+
+| | |
+|---|---|
+| Статус | todo |
+| Волна | 2 |
+| Сложность | L (ревью gpt-6.2-sol) |
+| Требования PRD | ED-9, ED-14, ED-16, ED-10 (исходы без неоднозначности) |
+| Задачи техплана | T4.2 (часть) |
+
+## Контекст
+
+Push отправляет черновик потока в Keitaro. Здесь — обычный путь и все исходы, где ясно, применилось ли изменение: снимок и запись `pending`, проверка Keitaro перед PUT, PUT, подтверждение, `failed` для ошибок до PUT и ошибок PUT без применения. Неоднозначные ошибки (таймаут, обрыв, 5xx после отправки) **передаются** в `recovery.recover(push_id)` — его реализует W3-01; здесь он подменяется в тестах.
+
+**Прочитай перед началом:**
+- `AGENTS.md`
+- `docs/plan/features.md` — «Push» (шаги 1–8, таблица исходов по фазам)
+- `docs/implementation/05-editor-engine.md` — «Транзакции и блокировки», `publisher.py`
+- `backend/app/services/{publisher,snapshot,push_decision}.py`, `backend/app/locks.py`, `backend/app/keitaro/errors.py`, тестовый стенд
+
+## Цель
+
+`push(stream_id, confirm_empty)`, `confirm(push_id)`, `finish(push_id, status, code, ...)` реализованы; каждая строка таблицы исходов без неоднозначности проверена.
+
+## Владеет
+
+- `backend/app/services/publisher.py`
+- `backend/tests/integration/test_publisher.py`
+
+## Контракт
+
+Сигнатуры из W0-03. `push` возвращает `PushResult(stream_id, status: Literal["confirmed","noop"], notices)` или бросает `DomainError`. `confirm` и `finish` — публичные, их импортирует `recovery.py`. При неоднозначной ошибке: `mark_ambiguous(push_id)` (ставит `ambiguous_at = clock.now()`) → `return await recovery.recover(push_id)`.
+
+## План
+
+- [ ] 1. Блокировка кампании (`try_acquire`, занята → 409 `push_in_progress`); брошенная `pending` → `recovery.recover`.
+- [ ] 2. T1: снимок, валидация (422), «нечего публиковать» → `noop`, запись `pending`; `in_flight_pushes`.
+- [ ] 3. GET потока: 404 → поток удалён, `failed` `stream_deleted`; прочие ошибки → `failed`, 502; `check_raw` → проблемы → поток помечен, `failed`, 409 `stream_readonly`; `decide_before_put`.
+- [ ] 4. PUT (кроме `pin_only`), `put_count += 1`; ошибки по таблице: `KeitaroUnavailable` → `failed`; 401/403 → `failed` `keitaro_auth_failed`; 404 → поток удалён; 406 → `failed` `offer_rejected` с `offer_id`; `may_have_applied` → `mark_ambiguous` + `recovery.recover`.
+- [ ] 5. `confirm` (одна `write_tx`: `UPDATE … WHERE status='pending'`, база := снимок, `base_pinned`, `normalize_pending=False`, `last_pushed_at`, событие `push`, `operation_log`); `finish`.
+- [ ] 6. Тесты, `verify`.
+
+## Тесты
+
+`tests/integration/test_publisher.py` (respx; `recovery.recover` подменён `monkeypatch` и считает вызовы):
+- успех: PUT с телом снимка (порядок по `sort_order`), база = снимок, одно событие `push`, запись `confirmed`, `operation_log`;
+- K == снимок перед PUT → `confirmed` без PUT (`put_count=0`);
+- конфликт (K ≠ база, ≠ снимок) → `conflict`, 409 `push_conflict`, черновик цел;
+- pin-only → без PUT, база получила pin, событие без долей;
+- `disabled` в снимке без изменений;
+- пустой поток без `confirm_empty` → 422, PUT не вызван; с ним → PUT `{"offers": []}`;
+- черновик = база → `noop`, запись не создаётся;
+- сумма 90 → 422 `invalid_share_sum`;
+- GET 404 → поток `deleted_in_keitaro`, `failed` `stream_deleted`; GET 500 → `failed`, 502, правки снова доступны;
+- GET с дублями / `state="weird"` → `failed`, поток помечен, 409 `stream_readonly`;
+- PUT `ConnectError` (MockTransport) → `failed`, `put_count=1`; 401 → `failed` `keitaro_auth_failed`; 404 → поток удалён; 406 → `failed`, `error_context.offer_id`;
+- PUT `ReadTimeout` → `ambiguous_at` установлен, вызван `recovery.recover` ровно один раз;
+- блокировка занята → 409 `push_in_progress`; брошенная `pending` → вызван `recovery.recover`, новая запись не создана;
+- сбой SQLite в `confirm` (инъекция) → запись осталась `pending`;
+- транзакции: ответ GET задержан барьером → параллельный `editor.add_offer` в другом потоке успешен, в этом потоке — 409 `push_in_progress`, ни одного `database is locked`.
+
+## verify
+
+```bash verify
+(cd backend && uv run pytest tests/integration/test_publisher.py -q)
+(cd backend && uv run ruff check app tests && uv run mypy app)
+```
+
+## Критерии приёмки
+
+- [ ] Все тесты из «Тесты» существуют и проходят.
+- [ ] `verify` проходит целиком.
+- [ ] Изменены только файлы из «Владеет».
+- [ ] Каждая попытка завершается определённым статусом либо передана в `recovery`; нет пути, оставляющего `pending` без `ambiguous_at` или причины.
+- [ ] HTTP вне транзакций; T1 закрыта до GET.
+- [ ] Ревью диффа `gpt-6.2-sol` проведено оркестратором.
+
+## Блокеры
+
+_(пусто)_
+
+## Журнал
+
+_(пусто)_

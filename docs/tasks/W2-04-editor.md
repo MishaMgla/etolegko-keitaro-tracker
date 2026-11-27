@@ -1,0 +1,83 @@
+# W2-04 Локальные действия редактора и история
+
+| | |
+|---|---|
+| Статус | todo |
+| Волна | 2 |
+| Сложность | L |
+| Требования PRD | ED-5, ED-6, ED-7, ED-8, ED-11, ED-17, SH-2 |
+| Задачи техплана | T3.1, T3.2 |
+
+## Контекст
+
+Всё, что пользователь делает до публикации: добавить, удалить, вернуть, закрепить, выровнять, отменить. Каждое действие — одна короткая транзакция с записью события истории. Keitaro не вызывается. Сервис возвращает доменный результат (`EditorResult`); сборку ответа API с представлением делает W3-04.
+
+**Прочитай перед началом:**
+- `AGENTS.md`
+- `docs/plan/features.md` — «Понятия», «Действия», «Алгоритм долей» (когда пересчитывается)
+- `docs/implementation/05-editor-engine.md` — `services/editor.py`
+- `docs/implementation/02-data-model.md` — `stream_offers`, `stream_events`
+- `backend/app/services/{editor,shares}.py`, `backend/app/queries.py`, тестовый стенд
+
+## Цель
+
+Семь действий работают по правилам, пишут ровно одно событие и не вызывают Keitaro.
+
+## Владеет
+
+- `backend/app/services/editor.py`
+- `backend/tests/integration/test_editor.py`, `backend/tests/integration/test_editor_history.py`
+
+## Контракт
+
+Сигнатуры из W0-03: `add_offer(stream_id, offer_id)`, `remove_offer(stream_id, offer_id)`, `restore_offer(...)`, `pin(...)`, `unpin(...)`, `normalize(stream_id)`, `cancel(stream_id)`, `list_events(stream_id, cursor, limit)`; все async, возвращают `EditorResult` (кроме `list_events`). Ошибки — фабрики из `app/errors.py`.
+
+## План
+
+- [ ] 1. `ensure_editable` (не офферный → `not_offer_stream`; `readonly_reason` → `stream_readonly`; `pending` → `push_in_progress`).
+- [ ] 2. Действия по правилам `05-editor-engine.md` (Remove только `active`, неопубликованная строка удаляется; Bring back без pin; Cancel сначала удаляет `none`, снимает `normalize_pending`; Normalize ставит `normalize_pending`).
+- [ ] 3. Пересчёт через `shares.recompute` для Add/Remove/Bring back/Normalize; notices из результата.
+- [ ] 4. События `stream_events` (`scope="draft"`, доли до/после только при изменении) в той же транзакции; `list_events` с курсором.
+- [ ] 5. Тесты, `verify`.
+
+## Тесты
+
+`tests/integration/test_editor.py` (`keitaro_mock` без маршрутов — любой вызов Keitaro валит тест):
+- ED-5: 34/33/33 → Add → 25×4, новая строка `active/none` в конце; повтор (активный) → 409 `offer_already_bound`; архивный → 409; оффер вне кэша → 409 `offer_not_in_catalog`; не офферный поток → 409 `not_offer_stream`;
+- ED-6: 25×4 → Remove третьего → 34/33/0/33, pin снят; Add → Remove до публикации → строки нет; Remove `removed`/`disabled` → 409 `offer_not_active`;
+- ED-7: Bring back → `active` без pin, пересчёт; вне каталога → 409;
+- ED-8: Pin 25 → Add, Remove другого, Bring back другого — 25 не меняется; Pin `removed` → 409;
+- SH-2: Pin/Unpin доли не меняют; Normalize `40/30/20` → 34/33/33 и `normalize_pending=True`;
+- ED-11: Add + Remove + Pin → Cancel → строки равны исходным побайтно, `normalize_pending=False`, нарушений CHECK нет;
+- любое действие при `pending` → 409 `push_in_progress`; при `readonly_reason` → 409 `stream_readonly`;
+- notices SH-3/SH-4 возвращаются в `EditorResult`;
+- конкурентность: два одновременных Add разных офферов (две задачи) → обе строки, `sort_order` уникальны, доли пересчитаны по итоговому составу.
+
+`tests/integration/test_editor_history.py`:
+- каждое действие → ровно одно событие нужного `kind`/`scope="draft"`;
+- Pin → без `shares_before/after`; Normalize → с ними;
+- исключение внутри действия (инъекция) → ни изменений, ни события;
+- `list_events`: 120 событий → страницы по 50 с курсором, порядок от новых к старым.
+
+## verify
+
+```bash verify
+(cd backend && uv run pytest tests/integration/test_editor.py tests/integration/test_editor_history.py -q)
+(cd backend && uv run ruff check app tests && uv run mypy app)
+```
+
+## Критерии приёмки
+
+- [ ] Все тесты из «Тесты» существуют и проходят.
+- [ ] `verify` проходит целиком.
+- [ ] Изменены только файлы из «Владеет».
+- [ ] Сервис не вызывает Keitaro (проверено строгим моком).
+- [ ] Каждое действие — одна `write_tx`; событие пишется в ней же.
+
+## Блокеры
+
+_(пусто)_
+
+## Журнал
+
+_(пусто)_
