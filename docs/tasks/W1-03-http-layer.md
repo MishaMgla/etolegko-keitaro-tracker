@@ -42,7 +42,7 @@ backend/tests/api/__init__.py
 ## План
 
 - [x] 1. Чистый ASGI `RequestContextMiddleware`: валидация входящего `X-Request-ID` (UUID) или генерация, `structlog.contextvars`, заголовок в ответе, лог `http_request` (`method`, `path` без query, `status`, `duration_ms`), уровень ERROR для 5xx.
-- [ ] 2. `OriginCheckMiddleware` для POST/PUT/PATCH/DELETE на `/api/*`: `Origin` обязателен и входит в `settings.allowed_origins`, иначе 403 `origin_forbidden`.
+- [x] 2. `OriginCheckMiddleware` для POST/PUT/PATCH/DELETE на `/api/*`: `Origin` обязателен и входит в `settings.allowed_origins`, иначе 403 `origin_forbidden`.
 - [ ] 3. Обработчики: `DomainError` → `ErrorResponse`; `RequestValidationError` → 422 с `errors[].field` (`loc` без `body` через точку); прочие → 500 `internal_error` без трейсбека в ответе, ERROR-лог с трейсбеком, `record_error`.
 - [ ] 4. Тесты (на тестовом приложении с временными роутами), `verify`.
 
@@ -84,3 +84,4 @@ _(пусто)_
 ## Журнал
 
 - итерация 1: `RequestContextMiddleware` с access-логом `http_request` и тестами; дальше — проверка Origin.
+- итерация 1: проверка `Origin` для изменяющих запросов на `/api/*` с тестами; дальше — обработчики ошибок.
