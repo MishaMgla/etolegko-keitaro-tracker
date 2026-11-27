@@ -22,7 +22,21 @@ class Snapshot:
 
 
 def build(bindings: Sequence[BindingState]) -> Snapshot:
-    raise NotImplementedError
+    """Снимок черновика: что отправить в Keitaro, что удалить и какие pin подтвердить.
+
+    Всё, кроме `removed`, попадает в `offers` со своим `status` (`disabled` — без изменений);
+    неизвестный `status` не отбрасывается — его отклонит `validate`. `pins` — по всем строкам.
+    """
+    rows = sorted(bindings, key=lambda row: row.sort_order)
+    # Отличие в `status` или `share` меняет список офферов в Keitaro, отличие в `pinned` — только базу.
+    offers_changed = any((row.status, row.share) != (row.base_status, row.base_share) for row in rows)
+    pins_changed = any(row.pinned != row.base_pinned for row in rows)
+    return Snapshot(
+        offers=tuple((row.offer_id, row.status, row.share) for row in rows if row.status != "removed"),
+        removed=frozenset(row.offer_id for row in rows if row.status == "removed"),
+        pins={row.offer_id: row.pinned for row in rows},
+        pin_only=pins_changed and not offers_changed,
+    )
 
 
 def validate(snapshot: Snapshot, confirm_empty: bool, has_duplicates: bool) -> list[FieldError]:
