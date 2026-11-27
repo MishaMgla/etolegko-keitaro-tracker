@@ -1,9 +1,10 @@
 """Структурные логи (`docs/implementation/07-observability.md`).
 
-Рабочий минимум: structlog в stdout (console/json) с маскированием по ключам. Санитайзер по значениям,
-файл логов, логи stdlib и разбор трейсбеков добавляет W1-02.
+События structlog и записи stdlib (uvicorn, sqlalchemy, httpx) идут в одни и те же обработчики корневого
+логгера и оформляются одной цепочкой процессоров. Файл логов и санитайзер по значениям добавляет W1-02.
 """
 
+import logging
 import sys
 from typing import Any
 
@@ -17,6 +18,14 @@ _SECRET_KEYS = frozenset(
     {"api-key", "api_key", "apikey", "authorization", "token", "password", "secret", "dsn"}
 )
 _SECRET_KEY_PARTS = ("key", "token", "secret")
+
+# Логгер stdlib, через который идут все события structlog.
+_APP_LOGGER = "app"
+# Свои обработчики uvicorn убираются: иначе его строки шли бы мимо общей цепочки и санитайзера.
+_UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
+# Ниже WARNING эти логгеры молчат: вызовы Keitaro и HTTP-запросы мы пишем сами, а access-лог uvicorn
+# к тому же содержит путь вместе с query.
+_QUIET_LOGGERS = ("sqlalchemy.engine", "httpx", "uvicorn.access")
 
 
 def _is_secret_key(key: object) -> bool:
@@ -43,17 +52,37 @@ def sanitize_processor(_logger: WrappedLogger, _method: str, event_dict: EventDi
     return clean
 
 
-class _StdoutLogger:
+class _SafeErrors(logging.Handler):
+    """Сбой самого логирования не должен раскрыть запись.
+
+    Стандартный `handleError` печатает в stderr исходные `msg` и `args`, то есть мимо санитайзера.
+    """
+
+    def handleError(self, record: logging.LogRecord) -> None:
+        error = sys.exc_info()[0]
+        sys.stderr.write(
+            f"Не удалось записать лог: logger={record.name} level={record.levelname} "
+            f"error={error.__name__ if error else 'unknown'}\n"
+        )
+
+
+class _StdoutHandler(_SafeErrors):
     """Пишет в тот `sys.stdout`, который действует в момент записи."""
 
-    def msg(self, message: str) -> None:
-        print(message, file=sys.stdout, flush=True)
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            print(self.format(record), file=sys.stdout, flush=True)
+        except Exception:
+            self.handleError(record)
 
-    debug = info = warning = warn = error = critical = fatal = exception = log = msg
+
+def _app_logger(*_args: Any) -> logging.Logger:
+    return logging.getLogger(_APP_LOGGER)
 
 
-def _stdout_logger_factory(*_args: Any) -> _StdoutLogger:
-    return _StdoutLogger()
+def _add_stdlib_logger_name(_logger: WrappedLogger, _method: str, event_dict: EventDict) -> EventDict:
+    event_dict["logger_name"] = event_dict["_record"].name
+    return event_dict
 
 
 def _event_processors() -> list[Processor]:
@@ -67,20 +96,60 @@ def _event_processors() -> list[Processor]:
     ]
 
 
-def _renderer(log_format: str) -> Processor:
-    if log_format == "json":
-        return structlog.processors.JSONRenderer()
-    # Трейсбек уже стал строкой в `format_exc_info`.
-    return structlog.dev.ConsoleRenderer(
-        colors=sys.stdout.isatty(), exception_formatter=structlog.dev.plain_traceback
+def _formatter(log_format: str) -> logging.Formatter:
+    renderer: Processor = (
+        structlog.processors.JSONRenderer()
+        if log_format == "json"
+        # Трейсбек уже стал строкой в `format_exc_info`.
+        else structlog.dev.ConsoleRenderer(
+            colors=sys.stdout.isatty(), exception_formatter=structlog.dev.plain_traceback
+        )
+    )
+    return structlog.stdlib.ProcessorFormatter(
+        # Только для записей stdlib: события structlog эту часть цепочки уже прошли.
+        foreign_pre_chain=[_add_stdlib_logger_name],
+        processors=[
+            # До санитайзера: убирает служебные `_record` и `_from_structlog`.
+            structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+            *_event_processors(),
+            renderer,
+        ],
     )
 
 
+def _install_handlers(handlers: list[logging.Handler], level: int) -> None:
+    """Заменить свои обработчики корневого логгера; чужие (например, pytest) не трогаются."""
+    root = logging.getLogger()
+    for old in [handler for handler in root.handlers if isinstance(handler, _SafeErrors)]:
+        root.removeHandler(old)
+        old.close()
+    for handler in handlers:
+        root.addHandler(handler)
+    root.setLevel(level)
+
+
+def _route_stdlib(level: int) -> None:
+    logging.getLogger(_APP_LOGGER).setLevel(level)
+    for name in _UVICORN_LOGGERS:
+        logger = logging.getLogger(name)
+        logger.handlers.clear()
+        logger.propagate = True
+        logger.setLevel(logging.NOTSET)
+    for name in _QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(max(level, logging.WARNING))
+
+
 def configure_logging(settings: Settings) -> None:
+    """Настроить structlog и stdlib. Повторный вызов заменяет прежнюю настройку."""
+    level = logging.getLevelNamesMapping()[settings.log_level]
+    stdout = _StdoutHandler()
+    stdout.setFormatter(_formatter(settings.log_format))
+    _install_handlers([stdout], level)
+    _route_stdlib(level)
     structlog.configure(
-        processors=[*_event_processors(), _renderer(settings.log_format)],
-        wrapper_class=structlog.make_filtering_bound_logger(settings.log_level.lower()),
-        logger_factory=_stdout_logger_factory,
+        processors=[*_event_processors(), structlog.stdlib.ProcessorFormatter.wrap_for_formatter],
+        wrapper_class=structlog.make_filtering_bound_logger(level),
+        logger_factory=_app_logger,
         cache_logger_on_first_use=False,
     )
 
