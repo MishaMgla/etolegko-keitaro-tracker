@@ -51,7 +51,7 @@ frontend/components.json
 
 - [x] 1. `npx shadcn add` для компонентов из `06-frontend.md`.
 - [ ] 2. Маршруты, `Layout` (навигация, индикатор профиля из `useSystemStatus`, `<Toaster />`, `<ErrorBoundary>` вокруг `<Outlet />`), заглушки страниц, заглушки `logger.ts`/`sentry.ts`/`ErrorBoundary.tsx` и их вызовы в точках сборки.
-- [ ] 3. `api/` — клиент, ошибки, query client, типы, все хуки.
+- [x] 3. `api/` — клиент, ошибки, query client, типы, все хуки.
 - [x] 4. `lib/` — request-id, countries, format (даты, доли «33 → 25»).
 - [ ] 5. Тестовая обвязка: setup (jest-dom, MSW lifecycle), render, msw, factories.
 - [ ] 6. Тесты, `verify`.
