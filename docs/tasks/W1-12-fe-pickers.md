@@ -41,7 +41,7 @@ frontend/src/features/creator/OfferCombobox.test.tsx
 ## План
 
 - [x] 1. `GeoMultiSelect`: Command + Popover; поиск по коду и русскому названию; выбранные — Badge с кнопкой удаления (`aria-label="Убрать <страна>"`); Backspace в пустом поиске удаляет последнюю.
-- [ ] 2. `OfferCombobox`: debounce 250 мс; `useOffers(q, excludeStreamId)`; строки `ID · название · страны`; пустой результат — «Ничего не найдено»; под списком — время синхронизации (`useOffersStatus`) и кнопка «Обновить каталог» (`useRefreshOffers`, спиннер, toast при ошибке).
+- [x] 2. `OfferCombobox`: debounce 250 мс; `useOffers(q, excludeStreamId)`; строки `ID · название · страны`; пустой результат — «Ничего не найдено»; под списком — время синхронизации (`useOffersStatus`) и кнопка «Обновить каталог» (`useRefreshOffers`, спиннер, toast при ошибке).
 - [ ] 3. Обе — полноценная работа с клавиатуры (стрелки, Enter, Escape), подписи для скринридеров, на ширине 375 px список не выходит за экран.
 - [ ] 4. Тесты, `verify`.
 
@@ -71,4 +71,4 @@ _(пусто)_
 
 ## Журнал
 
-- итерация 1: пункт 1 — `GeoMultiSelect` и 20 тестов; дальше — `OfferCombobox`.
+- итерация 1: пункты 1–2 — `GeoMultiSelect` и `OfferCombobox` с тестами; дальше — клавиатура, 375 px, `verify`.
