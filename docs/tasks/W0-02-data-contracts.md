@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | review |
+| Статус | in_progress |
 | Волна | 0 (после W0-01) |
 | Сложность | L (исполнитель Sonnet или оркестратор; ревью gpt-6.2-sol) |
 | Требования PRD | контракт для всех; DEV-1 (профили) |
@@ -69,6 +69,12 @@ backend/tests/integration/__init__.py
 - [x] 4. `db.py` — рабочий минимум с итоговыми сигнатурами.
 - [x] 5. `errors.py`, `queries.py`, `countries.py`.
 - [x] 6. Тесты, `verify`.
+
+- [ ] 7. **Доработка по ревью оркестратора (Codex sol):**
+  - `error_events`: именованные CHECK на длину в **байтах** — `ck_error_events_message_len`: `length(CAST(message AS BLOB)) <= 4096`, `ck_error_events_stack_len`: `stack IS NULL OR length(CAST(stack AS BLOB)) <= 4096` — в модели и в `0001_initial`; тест: 4097 байт → IntegrityError, 4096 — ок, `stack=NULL` — ок.
+  - `stream_offers` (и прочие таблицы с ожидаемым AUTOINCREMENT): `sqlite_autoincrement=True` в `__table_args__`; индекс `stream_events (stream_id, id DESC)` объявлен через `sa.text("id DESC")` / `desc()`, чтобы batch-пересоздание его сохраняло; расширить batch-тест: после пересоздания таблиц через `batch_alter_table` (пустая операция с `recreate="always"`) — удалённый `id` не переиспользуется, индекс сохраняет `DESC` (`PRAGMA index_xinfo`), `ux_pushes_pending` на месте.
+  - `alembic/env.py`: `render_item`, который рендерит `UTCDateTime` как `sa.String(length=27)`; тест: `alembic.autogenerate.render._repr_type` (или `render_item` напрямую) для колонки `UTCDateTime` даёт `sa.String(length=27)`.
+  - Тест порядка `load_bindings`: вставить строки в обратном порядке `sort_order` **и** с `id` в ином порядке так, чтобы без `ORDER BY` порядок отличался (или сравнить с запросом без сортировки).
 
 ## Тесты
 
