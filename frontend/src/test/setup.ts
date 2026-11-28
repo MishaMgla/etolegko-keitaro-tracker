@@ -16,10 +16,13 @@ beforeAll(() => {
 });
 
 // Vitest запускается без globals, поэтому Testing Library сама не очищает DOM между тестами.
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   clearQueryClients();
   toast.dismiss();
+  // Запросы, начатые размонтированными компонентами, могут долететь до MSW после cleanup —
+  // даём им завершиться, чтобы они не попали в счётчик следующего теста.
+  await new Promise((resolve) => setTimeout(resolve, 20));
   server.resetHandlers();
   resetCalls();
 });
