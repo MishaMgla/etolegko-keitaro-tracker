@@ -15,8 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import clock, db, errors
 from app.errors import DomainError, FieldError, LockBusy, ReadonlyReason
-from app.keitaro.errors import KeitaroError, KeitaroNotFound
+from app.keitaro.errors import KeitaroError, KeitaroNotFound, KeitaroValidationError
 from app.keitaro.provider import get_client
+from app.keitaro.schemas import KOfferBinding
 from app.locks import campaign_locks
 from app.logging import get_logger, sanitize
 from app.models import Campaign, OperationLog, Stream, StreamOffer, StreamPush
@@ -206,11 +207,21 @@ def _snapshot_json(snap: Snapshot) -> dict[str, Any]:
 
 async def _publish(attempt: _Attempt) -> PushResult:
     """Всё после T1: каждый выход — статус попытки, передача в `recovery` или причина на `pending`."""
-    async with _failing_if_interrupted(attempt.push_id):
+    push_id = attempt.push_id
+    async with _failing_if_interrupted(push_id):
         decision = await _check_remote(attempt)
-    if decision == "already_applied":
-        return await confirm(attempt.push_id)
-    raise NotImplementedError
+        # Pin есть только у нас, а применённое отправлять незачем.
+        send = decision == "proceed" and not attempt.snapshot.pin_only
+        if send:
+            # До отправки: после падения процесса посреди PUT он должен быть посчитан.
+            await _count_put(push_id)
+
+    async with _ambiguous_if_interrupted(push_id):
+        outcome = await _send_snapshot(attempt) if send else "applied"
+        if outcome == "applied":
+            return await confirm(push_id)
+    # Вне блока: дальше состоянием попытки управляет восстановление.
+    return await _recover(push_id)
 
 
 @asynccontextmanager
@@ -225,6 +236,21 @@ async def _failing_if_interrupted(push_id: int) -> AsyncIterator[None]:
         raise
     except BaseException:
         await _best_effort(push_id, finish(push_id, "failed", "push_interrupted"))
+        raise
+
+
+@asynccontextmanager
+async def _ambiguous_if_interrupted(push_id: int) -> AsyncIterator[None]:
+    """PUT и подтверждение: после непредвиденного прерывания исход разберёт восстановление.
+
+    Сюда же попадает сбой SQLite при подтверждении: попытка остаётся `pending`.
+    """
+    try:
+        yield
+    except DomainError:
+        raise
+    except BaseException:
+        await _best_effort(push_id, mark_ambiguous(push_id))
         raise
 
 
@@ -263,6 +289,43 @@ async def _check_remote(attempt: _Attempt) -> BeforePutDecision:
         await finish(push_id, "conflict", "push_conflict")
         raise errors.push_conflict()
     return decision
+
+
+async def _count_put(push_id: int) -> None:
+    async with db.write_tx() as s:
+        await s.execute(
+            update(StreamPush)
+            .where(StreamPush.id == push_id, StreamPush.status == "pending")
+            .values(put_count=StreamPush.put_count + 1)
+        )
+
+
+async def _send_snapshot(attempt: _Attempt) -> Literal["applied", "ambiguous"]:
+    """PUT списка из снимка. `ambiguous` — исход неизвестен; отказ без применения — ошибка."""
+    push_id = attempt.push_id
+    offers = [
+        KOfferBinding.model_validate({"offer_id": offer_id, "state": state, "share": share})
+        for offer_id, state, share in attempt.snapshot.offers
+    ]
+    try:
+        await get_client().replace_stream_offers(attempt.stream_id, offers)
+    except KeitaroNotFound:
+        raise await _stream_deleted(push_id) from None
+    except KeitaroValidationError as error:
+        if error.offer_id is None:
+            # Подсвечивать нечего: обычный отказ Keitaro.
+            await finish(push_id, "failed", error.code)
+            raise _keitaro_failure(error) from error
+        await finish(push_id, "failed", "offer_rejected", offer_id=error.offer_id)
+        raise errors.offer_rejected(error.offer_id) from error
+    except KeitaroError as error:
+        if error.may_have_applied:
+            await mark_ambiguous(push_id)
+            return "ambiguous"
+        # `KeitaroUnavailable` (запрос не ушёл), 401/403 и прочие отказы.
+        await finish(push_id, "failed", error.code)
+        raise _keitaro_failure(error) from error
+    return "applied"
 
 
 async def _stream_deleted(push_id: int) -> DomainError:
@@ -397,4 +460,9 @@ def _log_operation(
 
 async def mark_ambiguous(push_id: int) -> None:
     """Отметить, что исход PUT неизвестен: `ambiguous_at = clock.now()`."""
-    raise NotImplementedError
+    async with db.write_tx() as s:
+        await s.execute(
+            update(StreamPush)
+            .where(StreamPush.id == push_id, StreamPush.status == "pending")
+            .values(ambiguous_at=clock.now())
+        )

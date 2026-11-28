@@ -13,8 +13,9 @@ import pytest
 from sqlalchemy import select
 
 from app import db as database
+from app import errors
 from app.config import Settings
-from app.errors import DomainError
+from app.errors import DomainError, LockBusy
 from app.keitaro.client import KeitaroClient
 from app.keitaro.provider import set_client
 from app.locks import campaign_locks
@@ -24,7 +25,7 @@ from app.services import publisher, recovery
 from app.services.publisher import PushResult
 from tests import factories
 from tests.helpers import ManualClock, count_rows
-from tests.keitaro_mock import KeitaroMock, mock_get_stream, stream_payload
+from tests.keitaro_mock import KeitaroMock, mock_get_stream, mock_put_stream, stream_payload
 
 CAMPAIGN_ID = 1000
 STREAM_ID = 5000
@@ -360,3 +361,216 @@ async def test_interruption_before_put_fails_attempt(
     await assert_closed("failed", "push_interrupted")
     async with campaign_locks.holding(CAMPAIGN_ID):
         pass
+
+
+# --- Фаза PUT: отказы без применения ---
+
+SENT = [("GET", "/streams/5000"), ("PUT", "/streams/5000")]
+
+
+def mock_get_base(keitaro_mock: KeitaroMock) -> None:
+    mock_get_stream(keitaro_mock, stream_payload(offers=BASE))
+
+
+async def test_put_connect_error_fails_attempt(
+    settings: Settings, clock: ManualClock, recover_calls: list[int]
+) -> None:
+    await seed_added_offer()
+    methods: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        methods.append(request.method)
+        if request.method == "GET":
+            return httpx.Response(200, json=stream_payload(offers=BASE))
+        raise httpx.ConnectError("refused", request=request)
+
+    client = KeitaroClient(
+        settings.keitaro_base_url,
+        settings.keitaro_api_key.get_secret_value(),
+        settings.keitaro_timeout_seconds,
+        transport=httpx.MockTransport(handler),
+    )
+    set_client(client)
+    try:
+        error = await domain_error()
+    finally:
+        await client.aclose()
+
+    assert (error.code, error.http_status) == ("keitaro_unavailable", 502)
+    await assert_closed("failed", "keitaro_unavailable", put_count=1)
+    assert methods == ["GET", "PUT"]
+    assert recover_calls == []
+
+
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [
+        (401, "keitaro_auth_failed"),
+        (403, "keitaro_auth_failed"),
+        (409, "keitaro_error"),
+        # Отказ валидации без ID оффера: подсвечивать нечего.
+        (400, "keitaro_error"),
+    ],
+)
+async def test_put_refusal_fails_attempt(
+    keitaro_mock: KeitaroMock, recover_calls: list[int], status: int, code: str
+) -> None:
+    await seed_added_offer()
+    _, before = await load_state()
+    mock_get_base(keitaro_mock)
+    mock_put_stream(keitaro_mock, STREAM_ID, httpx.Response(status, json={"error": "refused"}))
+
+    error = await domain_error()
+
+    assert (error.code, error.http_status) == (code, 502)
+    assert error.context["keitaro_status"] == status
+    record = await assert_closed("failed", code, put_count=1)
+    assert record.error_context is None
+    _, rows = await load_state()
+    assert draft_and_base(rows) == draft_and_base(before)
+    assert keitaro_mock.calls == SENT
+    assert recover_calls == []
+
+
+async def test_put_404_marks_stream_deleted(keitaro_mock: KeitaroMock, recover_calls: list[int]) -> None:
+    await seed_added_offer()
+    mock_get_base(keitaro_mock)
+    mock_put_stream(keitaro_mock, STREAM_ID, httpx.Response(404, json={"error": "Not found"}))
+
+    error = await domain_error()
+
+    assert (error.code, error.context) == ("stream_readonly", {"reason": "deleted_in_keitaro"})
+    await assert_closed("failed", "stream_deleted", put_count=1)
+    stream, _ = await load_state()
+    assert stream.deleted_in_keitaro
+    assert recover_calls == []
+
+
+async def test_put_406_keeps_rejected_offer(keitaro_mock: KeitaroMock, recover_calls: list[int]) -> None:
+    await seed_added_offer()
+    mock_get_base(keitaro_mock)
+    rejection = httpx.Response(406, json={"error": "offer 18003 does not exist"})
+    mock_put_stream(keitaro_mock, STREAM_ID, rejection)
+
+    error = await domain_error()
+
+    assert (error.code, error.http_status, error.context) == ("offer_rejected", 409, {"offer_id": 18003})
+    record = await assert_closed("failed", "offer_rejected", put_count=1)
+    assert record.error_context == {"offer_id": 18003}
+    assert recover_calls == []
+
+
+# --- Неоднозначный PUT и прерывания после отправки ---
+
+
+async def assert_left_pending(*, put_count: int) -> StreamPush:
+    """Попытка не закрыта, но у неё есть `ambiguous_at`: её разберёт восстановление."""
+    record = await only_push()
+    assert (record.status, record.put_count) == ("pending", put_count)
+    assert record.error_code is None and record.finished_at is None
+    assert campaign_locks.in_flight_pushes == set()
+    assert await operations() == []
+    async with database.read_session() as s:
+        assert await count_rows(s, StreamEvent) == 0
+    async with campaign_locks.holding(CAMPAIGN_ID):
+        pass
+    return record
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.ReadTimeout("timeout"),
+        httpx.WriteTimeout("timeout"),
+        httpx.RemoteProtocolError("closed"),
+        httpx.Response(500, json={"error": "boom"}),
+        httpx.Response(502, text="bad gateway"),
+        httpx.Response(200, text="<html>"),
+    ],
+    ids=["read-timeout", "write-timeout", "closed", "500", "502", "not-json"],
+)
+async def test_ambiguous_put_goes_to_recovery(
+    keitaro_mock: KeitaroMock,
+    recover_calls: list[int],
+    clock: ManualClock,
+    response: httpx.Response | Exception,
+) -> None:
+    await seed_added_offer()
+    mock_get_base(keitaro_mock)
+    mock_put_stream(keitaro_mock, STREAM_ID, response)
+
+    result = await publisher.push(STREAM_ID, False)
+
+    assert result == RECOVERED
+    record = await assert_left_pending(put_count=1)
+    assert record.ambiguous_at == clock.now
+    assert recover_calls == [record.id]
+    assert keitaro_mock.calls == SENT
+
+
+async def test_recovery_runs_under_lock_with_marked_attempt(
+    monkeypatch: pytest.MonkeyPatch, keitaro_mock: KeitaroMock, clock: ManualClock
+) -> None:
+    await seed_added_offer()
+    mock_get_base(keitaro_mock)
+    mock_put_stream(keitaro_mock, STREAM_ID, httpx.ReadTimeout("timeout"))
+    seen: list[tuple[object, ...]] = []
+
+    async def fake_recover(push_id: int) -> PushResult:
+        with pytest.raises(LockBusy):
+            await campaign_locks.try_acquire(CAMPAIGN_ID)
+        record = await only_push()
+        seen.append((record.ambiguous_at, push_id in campaign_locks.in_flight_pushes))
+        # Восстановление отвечает ошибкой: publisher не должен менять после него состояние.
+        clock.advance(60)
+        raise errors.push_settling(30)
+
+    monkeypatch.setattr(recovery, "recover", fake_recover)
+    sent_at = clock.now
+
+    error = await domain_error()
+
+    assert error.code == "push_settling"
+    assert seen == [(sent_at, True)]
+    assert (await assert_left_pending(put_count=1)).ambiguous_at == sent_at
+
+
+async def test_put_is_counted_before_sending(keitaro_mock: KeitaroMock) -> None:
+    await seed_added_offer()
+    mock_get_base(keitaro_mock)
+    seen: list[tuple[str, int]] = []
+
+    async def inspect_then_timeout(request: httpx.Request) -> httpx.Response:
+        record = await only_push()
+        seen.append((record.status, record.put_count))
+        raise httpx.ReadTimeout("timeout", request=request)
+
+    keitaro_mock.put("/streams/5000").mock(side_effect=inspect_then_timeout)
+
+    await publisher.push(STREAM_ID, False)
+
+    assert seen == [("pending", 1)]
+
+
+@pytest.mark.parametrize("interruption", [ValueError("bug"), asyncio.CancelledError()], ids=["bug", "cancel"])
+async def test_interruption_during_put_marks_ambiguous(
+    monkeypatch: pytest.MonkeyPatch,
+    keitaro_mock: KeitaroMock,
+    recover_calls: list[int],
+    clock: ManualClock,
+    interruption: BaseException,
+) -> None:
+    await seed_added_offer()
+    mock_get_base(keitaro_mock)
+
+    async def broken_put(self: KeitaroClient, stream_id: int, offers: object) -> None:
+        raise interruption
+
+    monkeypatch.setattr(KeitaroClient, "replace_stream_offers", broken_put)
+
+    with pytest.raises(type(interruption)):
+        await publisher.push(STREAM_ID, False)
+
+    assert (await assert_left_pending(put_count=1)).ambiguous_at == clock.now
+    # Запрос оборван вместе с процессом обработки: восстановление запустит следующий вызов.
+    assert recover_calls == []

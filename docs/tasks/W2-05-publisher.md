@@ -41,7 +41,7 @@ backend/tests/integration/test_publisher.py
 - [x] 1. Блокировка кампании (`try_acquire`, занята → 409 `push_in_progress`); брошенная `pending` → `recovery.recover`.
 - [x] 2. T1: снимок, валидация (422), «нечего публиковать» → `noop`, запись `pending`; `in_flight_pushes`.
 - [x] 3. GET потока: 404 → поток удалён, `failed` `stream_deleted`; прочие ошибки → `failed`, 502; `check_raw` → проблемы → поток помечен, `failed`, 409 `stream_readonly`; `decide_before_put`.
-- [ ] 4. PUT (кроме `pin_only`), `put_count += 1`; ошибки по таблице: `KeitaroUnavailable` → `failed`; 401/403 → `failed` `keitaro_auth_failed`; 404 → поток удалён; 406 → `failed` `offer_rejected` с `offer_id`; `may_have_applied` → `mark_ambiguous` + `recovery.recover`.
+- [x] 4. PUT (кроме `pin_only`), `put_count += 1`; ошибки по таблице: `KeitaroUnavailable` → `failed`; 401/403 → `failed` `keitaro_auth_failed`; 404 → поток удалён; 406 → `failed` `offer_rejected` с `offer_id`; `may_have_applied` → `mark_ambiguous` + `recovery.recover`.
 - [ ] 5. `confirm` (одна `write_tx`: `UPDATE … WHERE status='pending'`, база := снимок, `base_pinned`, `normalize_pending=False`, `last_pushed_at`, событие `push`, `operation_log`); `finish`.
 - [ ] 6. Тесты, `verify`.
 
@@ -89,3 +89,4 @@ _(пусто)_
 - итерация 1: пункт 1 — блокировка кампании и передача брошенной `pending` в `recovery.recover`; дальше — T1.
 - итерация 1: пункт 2 — T1 (проверки как в `ensure_editable`, 422, `noop`, запись `pending`, `in_flight_pushes`); дальше — GET перед PUT.
 - итерация 1: пункт 3 — GET перед PUT, исходы фазы GET, конфликт и `finish`; прерывание до PUT → `failed` `push_interrupted`; дальше — PUT.
+- итерация 1: пункт 4 — PUT, отказы без применения, `mark_ambiguous` + `recovery.recover`; 400/406 без ID оффера записывается как `keitaro_error` (502); дальше — `confirm`.
