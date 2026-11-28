@@ -34,7 +34,7 @@ backend/tests/api/test_push_api.py
 ## План
 
 - [x] 1. `push` → `publisher.push(stream_id, confirm_empty)` → `StreamMutationResult`; `recheck` → `recovery.recheck`.
-- [ ] 2. Метрики: `inc_push` для `ok`, `conflict`, `failed`, `recovered` (подтверждено через восстановление), `outcome_unknown`.
+- [x] 2. Метрики: `inc_push` для `ok`, `conflict`, `failed`, `recovered` (подтверждено через восстановление), `outcome_unknown`.
 - [ ] 3. Тесты, `verify`.
 
 ## Тесты
@@ -73,3 +73,5 @@ _(пусто)_
 ## Журнал
 
 итерация 1: подключены push и recheck, добавлен тест восстановления; дальше метрики и остальные тесты, pytest завис в песочнице.
+
+итерация 2: добавлены метрики исходов push и recheck и проверки метрик; pytest завис и завершён по timeout; дальше остальные API-тесты и verify.
