@@ -5,6 +5,7 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
+from structlog.testing import capture_logs
 
 from app import db as database
 from app.api.schemas import (
@@ -67,6 +68,18 @@ async def test_refresh_failure_is_502_and_keeps_cache(
     assert status.count == len(SAMPLE)
     assert status.synced_at is not None
     assert status.last_error is not None
+
+
+async def test_keitaro_error_log_preserves_incoming_request_id(
+    client: httpx.AsyncClient, keitaro_mock: KeitaroMock
+) -> None:
+    keitaro_mock.get("/offers").respond(500, json={"error": "boom"})
+    request_id = "12345678-1234-1234-1234-123456789012"
+    with capture_logs() as logs:
+        response = await client.post("/api/offers/refresh", headers={"X-Request-ID": request_id})
+    assert response.status_code == 502
+    assert response.json()["request_id"] == request_id
+    assert any(event["event"] == "keitaro_call" and event["request_id"] == request_id for event in logs)
 
 
 @pytest.mark.parametrize("origin", [None, "http://evil.test"])

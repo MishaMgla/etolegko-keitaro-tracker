@@ -76,6 +76,10 @@ async def test_recovery_with_fake(
                 assert caught.value.context == {"retry_after_seconds": 30}
                 assert fake_transport.forwarded_count("PUT", f"/streams/{stream_id}") == 0
             if mode == "delayed_apply":
+                with pytest.raises(DomainError) as caught:
+                    await recovery.recheck(stream_id)
+                assert caught.value.code == "push_settling"
+                assert fake_transport.forwarded_count("PUT", f"/streams/{stream_id}") == 0
                 assert len(await fake_transport.release_delayed()) == 1
             clock.advance(31)
             result = await recovery.recheck(stream_id)
