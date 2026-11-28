@@ -125,7 +125,7 @@ async def test_recover_rejects_deleted_invalid_or_changed_remote(
 
 async def test_recover_unavailable_get_keeps_pending(keitaro_mock: KeitaroMock) -> None:
     from app.models import StreamPush
-    from app.services import recovery
+    from app.services import editor, recovery
 
     async with db.write_tx() as s:
         await factories.make_stream(s)
@@ -139,6 +139,9 @@ async def test_recover_unavailable_get_keeps_pending(keitaro_mock: KeitaroMock) 
     async with db.read_session() as s:
         record = await s.get_one(StreamPush, push_id)
         assert record.status == "pending" and record.outcome_unknown and record.ambiguous_at is not None
+    with pytest.raises(DomainError) as caught:
+        await editor.add_offer(5000, 18002)
+    assert caught.value.code == "push_in_progress"
 
 
 async def test_ambiguous_resend_restarts_settle(keitaro_mock: KeitaroMock, clock: ManualClock) -> None:
