@@ -42,7 +42,7 @@ frontend/src/features/editor/StreamCard.test.tsx
 ## План
 
 - [x] 1. `OfferActions` (в слот `OfferRow`): Pin/Unpin (иконка с `aria-label`), Remove, Bring back (неактивна с Tooltip при `!in_catalog`); недоступные по статусу — не показываются.
-- [ ] 2. `AddOfferControl` (в слот `StreamCard`): `OfferCombobox` с `excludeStreamId` + «Добавить».
+- [x] 2. `AddOfferControl` (в слот `StreamCard`): `OfferCombobox` с `excludeStreamId` + «Добавить».
 - [ ] 3. Кнопки потока: «Выровнять доли» (видна при `share_sum_invalid`), «Отменить» (активна при `dirty`), «История».
 - [ ] 4. `HistorySheet`: бесконечная прокрутка, разделы «Черновик» / «Опубликовано», доли до/после.
 - [ ] 5. Notices из ответа → toast (warning — жёлтый); ошибки → toast с кодом запроса (хук уже инвалидирует карточку).
@@ -79,3 +79,4 @@ _(пусто)_
 ## Журнал
 
 - итерация 1: добавлены действия над офферами и тесты; дальше — добавление оффера и остальные действия потока.
+- итерация 2: добавлено управление добавлением оффера и тесты; дальше — кнопки потока и история.

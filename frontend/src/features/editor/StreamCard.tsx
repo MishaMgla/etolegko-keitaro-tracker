@@ -6,6 +6,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 
+import { AddOfferControl } from './AddOfferControl';
 import { OfferRow } from './OfferRow';
 import { OfferActions } from './OfferActions';
 
@@ -107,6 +108,9 @@ export function StreamCard({ stream, actionsSlot, bannersSlot, footerSlot }: Str
         </div>
         {bannersSlot}
         {stream.is_offer_stream && <OffersTable stream={stream} />}
+        {stream.is_offer_stream && (
+          <AddOfferControl streamId={stream.id} disabled={!!stream.readonly_reason} />
+        )}
         {footerSlot}
       </CardContent>
     </Card>
