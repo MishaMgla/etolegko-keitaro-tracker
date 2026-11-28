@@ -69,7 +69,7 @@ async def test_card_imports_before_create_finishes(
     keitaro_mock.post("/campaigns").mock(side_effect=create_remote)
     keitaro_mock.get(f"/campaigns/{CAMPAIGN_ID}/streams").mock(side_effect=list_streams)
     flows(keitaro_mock, fail=fail, gate=release_flows)
-    delete = keitaro_mock.delete(f"/campaigns/{CAMPAIGN_ID}").respond(204)
+    delete = keitaro_mock.delete(f"/campaigns/{CAMPAIGN_ID}").respond(200, json=campaign_payload())
     create_task = asyncio.create_task(client.post("/api/campaigns", json=BODY))
     card_task = None
     try:
@@ -139,7 +139,7 @@ async def test_rollback_log_database_failure_is_logged_with_request_id(
     await prepare(keitaro_mock)
     keitaro_mock.post("/campaigns").respond(200, json=campaign_payload())
     flows(keitaro_mock, fail=True)
-    keitaro_mock.delete(f"/campaigns/{CAMPAIGN_ID}").respond(204)
+    keitaro_mock.delete(f"/campaigns/{CAMPAIGN_ID}").respond(200, json=campaign_payload())
 
     write_tx = db.write_tx
     calls = 0
@@ -179,7 +179,7 @@ async def test_fetch_lock_timeout_rolls_back(
 
     keitaro_mock.get(f"/campaigns/{CAMPAIGN_ID}/streams").mock(side_effect=list_streams)
     keitaro_mock.post("/campaigns").respond(200, json=campaign_payload())
-    delete = keitaro_mock.delete(f"/campaigns/{CAMPAIGN_ID}").respond(204)
+    delete = keitaro_mock.delete(f"/campaigns/{CAMPAIGN_ID}").respond(200, json=campaign_payload())
     monkeypatch.setattr(
         creator, "get_settings", lambda: settings.model_copy(update={"keitaro_timeout_seconds": 0.01})
     )
