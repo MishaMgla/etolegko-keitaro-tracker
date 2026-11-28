@@ -114,7 +114,7 @@ async def test_create_waits_for_campaign_lock_and_releases_it(
     monkeypatch.setattr(creator, "_validate_input", validate)
 
     async def create_remote(input: CreateCampaignIn) -> KCampaign:
-        return KCampaign(id=123, name=input.name, alias="test")
+        return KCampaign(id=123, name=input.name, alias="test", domain="https://example.test")
 
     monkeypatch.setattr(creator, "_create_remote", create_remote)
 
@@ -221,7 +221,7 @@ async def test_failure_rolls_back_campaign(db: object, monkeypatch: pytest.Monke
         deleted: list[int] = []
 
         async def create_campaign(self, payload: object) -> KCampaign:
-            return KCampaign(id=123, name="Test", alias="abc")
+            return KCampaign(id=123, name="Test", alias="abc", domain="https://example.test")
 
         async def create_stream(self, payload: KStreamCreate) -> KStream:
             if step == f"create_flow_{payload.position}":
@@ -281,7 +281,7 @@ async def test_failed_remote_rollback_preserves_local_campaign(
 
     class Client:
         async def create_campaign(self, payload: object) -> KCampaign:
-            return KCampaign(id=123, name="Test", alias="abc")
+            return KCampaign(id=123, name="Test", alias="abc", domain="https://example.test")
 
         async def create_stream(self, payload: object) -> None:
             raise KeitaroServerError("flow failed", mutating=True, status=500)
@@ -326,7 +326,7 @@ async def test_lock_failure_and_cancellation_roll_back(
         deleted: list[int] = []
 
         async def create_campaign(self, payload: object) -> KCampaign:
-            return KCampaign(id=123, name="Test", alias="abc")
+            return KCampaign(id=123, name="Test", alias="abc", domain="https://example.test")
 
         async def create_stream(self, payload: object) -> None:
             raise asyncio.CancelledError
@@ -373,7 +373,7 @@ async def test_cleanup_survives_rollback_log_failure(
 
     class Client:
         async def create_campaign(self, payload: object) -> KCampaign:
-            return KCampaign(id=123, name="Test", alias="abc")
+            return KCampaign(id=123, name="Test", alias="abc", domain="https://example.test")
 
         async def create_stream(self, payload: object) -> None:
             raise KeitaroServerError("failed", mutating=True, status=500)

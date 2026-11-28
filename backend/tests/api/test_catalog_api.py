@@ -5,7 +5,6 @@ from typing import Any
 import httpx
 import pytest
 from fastapi import FastAPI
-from structlog.testing import capture_logs
 
 from app import db as database
 from app.api.schemas import (
@@ -16,7 +15,7 @@ from app.api.schemas import (
     OffersStatus,
 )
 from tests.factories import make_binding, make_stream
-from tests.helpers import APP_BASE_URL, ManualClock
+from tests.helpers import APP_BASE_URL, ManualClock, capture_logs
 from tests.keitaro_mock import KeitaroMock, load_fixture
 
 SAMPLE: list[dict[str, Any]] = load_fixture("offers_sample.json")
