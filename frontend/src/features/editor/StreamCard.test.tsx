@@ -1,8 +1,9 @@
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { callsTo } from '@/test/msw';
+import { http, HttpResponse } from 'msw';
+import { callsTo, server } from '@/test/msw';
 
-import { makeOfferRow, makeStreamView } from '@/test/factories';
+import { makeNotice, makeOfferRow, makeStreamMutationResult, makeStreamView } from '@/test/factories';
 import { renderWithProviders } from '@/test/render';
 
 import { StreamCard } from './StreamCard';
@@ -117,6 +118,24 @@ describe('StreamCard', () => {
     expect(callsTo('POST', '/api/streams/11/normalize')).toBe(1);
     await user.click(screen.getByRole('button', { name: 'Отменить' }));
     expect(callsTo('POST', '/api/streams/11/cancel')).toBe(1);
+  });
+
+  it('показывает предупреждение ответа как жёлтый toast', async () => {
+    server.use(
+      http.post('/api/streams/11/normalize', () =>
+        HttpResponse.json(
+          makeStreamMutationResult({
+            notices: [makeNotice({ code: 'all_pinned_new_zero', level: 'warning', text: 'Все закреплены' })],
+          }),
+        ),
+      ),
+    );
+    const { user } = renderWithProviders(<StreamCard stream={makeStreamView({ share_sum_invalid: true })} />);
+    await user.click(screen.getByRole('button', { name: 'Выровнять доли' }));
+    expect((await screen.findByText('Все закреплены')).closest('[data-sonner-toast]')).toHaveAttribute(
+      'data-type',
+      'warning',
+    );
   });
 
   it('открывает историю потока', async () => {
