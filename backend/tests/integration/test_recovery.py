@@ -370,3 +370,32 @@ async def test_recheck_tracks_in_flight_until_failure(keitaro_mock: KeitaroMock,
         await recovery.recheck(5000)
     assert caught.value.code == "push_outcome_unknown"
     assert push_id not in campaign_locks.in_flight_pushes
+
+
+async def test_duplicate_waits_then_conflicts(keitaro_mock: KeitaroMock, clock: ManualClock) -> None:
+    from app.models import Stream, StreamPush
+    from app.services import recovery
+
+    async with db.write_tx() as session:
+        await factories.make_stream(session)
+        await factories.make_binding(session, 5000, 18001)
+        push = await factories.make_pending_push(session, 5000, ambiguous_at=clock.now, put_count=1)
+        push_id = push.id
+    mock_get_stream(keitaro_mock, stream_payload(offers=[(18001, "active", 50)] * 2))
+    with pytest.raises(DomainError) as caught:
+        await recovery.recover(push_id)
+    assert caught.value.code == "push_settling"
+    async with db.read_session() as session:
+        assert (await session.get_one(StreamPush, push_id)).status == "pending"
+        assert not (await session.get_one(Stream, 5000)).has_duplicates
+    with pytest.raises(DomainError) as caught:
+        await publisher.push(5000, False)
+    assert caught.value.code == "push_settling"
+    assert not [request for request in keitaro_mock.requests if request.method == "PUT"]
+    clock.advance(30)
+    with pytest.raises(DomainError) as caught:
+        await recovery.recover(push_id)
+    assert caught.value.code == "stream_readonly"
+    async with db.read_session() as session:
+        assert (await session.get_one(StreamPush, push_id)).status == "conflict"
+        assert (await session.get_one(Stream, 5000)).has_duplicates

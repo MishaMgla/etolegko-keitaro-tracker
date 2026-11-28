@@ -18,7 +18,7 @@ from app.queries import load_bindings
 from app.services import publisher, sync
 from tests import factories
 from tests.helpers import ManualClock
-from tests.keitaro_mock import KeitaroMock, mock_list_streams, stream_payload
+from tests.keitaro_mock import KeitaroMock, mock_get_stream, mock_list_streams, stream_payload
 
 
 @pytest.fixture(autouse=True)
@@ -171,6 +171,7 @@ async def test_settling_then_conflict(keitaro_mock: KeitaroMock, clock: ManualCl
 async def test_changed_schema_conflicts(keitaro_mock: KeitaroMock, clock: ManualClock) -> None:
     push_id = await seed(clock)
     mock_list_streams(keitaro_mock, 1000, [stream_payload(schema="redirect")])
+    clock.advance(31)
     await sync.fetch(1000)
     push, stream, events = await state(push_id)
     assert push.status == "conflict"
@@ -207,3 +208,21 @@ async def test_fetch_during_push_keeps_pending(keitaro_mock: KeitaroMock) -> Non
     finally:
         release.set()
         await task
+
+
+async def test_fetch_duplicate_waits_then_conflicts(keitaro_mock: KeitaroMock, clock: ManualClock) -> None:
+    push_id = await seed(clock)
+    mock_list_streams(keitaro_mock, 1000, [stream_payload(offers=[(18001, "active", 50)] * 2)])
+    result = await sync.fetch(1000)
+    assert [notice.code for notice in result.notices] == ["push_checking"]
+    push, stream, events = await state(push_id)
+    assert push.status == "pending" and not stream.has_duplicates and not events
+    mock_get_stream(keitaro_mock, stream_payload(offers=[(18001, "active", 50)] * 2))
+    with pytest.raises(DomainError) as caught:
+        await publisher.push(5000, False)
+    assert caught.value.code == "push_settling"
+    assert not [request for request in keitaro_mock.requests if request.method == "PUT"]
+    clock.advance(30)
+    await sync.fetch(1000)
+    push, stream, events = await state(push_id)
+    assert push.status == "conflict" and stream.has_duplicates and not events
