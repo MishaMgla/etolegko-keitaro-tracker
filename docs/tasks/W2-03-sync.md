@@ -43,8 +43,8 @@ backend/tests/integration/test_sync_list.py
 - [x] 1. `apply_remote_streams` (внутри уже открытой `write_tx`): upsert потоков; исчезнувшие → `deleted_in_keitaro`; для офферных — `parse_remote`; **если проблемы есть** (`duplicates` → `has_duplicates`, `invalid_state`/`invalid_shape`/`not_landings` → `invalid_remote_state`) — поток помечается, `merge` **не вызывается**, оба локальных слоя не трогаются (контракт `merge.parse_remote`); иначе `merge(..., normalize_pending=stream.normalize_pending)`, при `needs_recompute` — `shares.recompute` по активным строкам; `external_change` при `base_changed`; поток с `pending` — пропуск слияния + notice `push_checking`.
 - [x] 2. `fetch`: блокировка → (`get_campaign`, если кампании нет локально) → `list_streams` → `write_tx` с `apply_remote_streams` → `synced=True`; 404 кампании → `deleted_in_keitaro`; ошибки сети и 401 → данные не тронуты.
 - [x] 3. `open_campaign`: нет локально или `synced=False` → `fetch`; иначе ничего.
-- [ ] 4. `list_campaigns`: `auto` — Keitaro только если `campaigns_listed_at` старше TTL; `force` — всегда; пропавшие → `deleted_in_keitaro`; ошибка Keitaro → кэш + `stale=True`.
-- [ ] 5. Тесты, `verify`.
+- [x] 4. `list_campaigns`: `auto` — Keitaro только если `campaigns_listed_at` старше TTL; `force` — всегда; пропавшие → `deleted_in_keitaro`; ошибка Keitaro → кэш + `stale=True`.
+- [x] 5. Тесты, `verify`.
 
 ## Тесты
 
@@ -73,10 +73,10 @@ backend/tests/integration/test_sync_list.py
 
 ## Критерии приёмки
 
-- [ ] Все тесты из «Тесты» существуют и проходят.
-- [ ] `verify` проходит целиком.
-- [ ] Изменены только файлы из «Владеет».
-- [ ] Ни один HTTP-вызов не выполняется внутри `write_tx`; черновик читается внутри `write_tx` после HTTP.
+- [x] Все тесты из «Тесты» существуют и проходят.
+- [x] `verify` проходит целиком.
+- [x] Изменены только файлы из «Владеет».
+- [x] Ни один HTTP-вызов не выполняется внутри `write_tx`; черновик читается внутри `write_tx` после HTTP.
 - [ ] [оркестратор] Ревью диффа `gpt-6.2-sol` проведено.
 
 ## Блокеры
@@ -85,4 +85,4 @@ _(пусто)_
 
 ## Журнал
 
-итерация 1: сделаны п. 1–3 (`apply_remote_streams`, `fetch`, `open_campaign` и тесты); дальше — п. 4–5.
+итерация 1: сделаны п. 1–5, `verify` и весь pytest бэкенда проходят. Решения: проблемы потока определяет `push_decision.check_raw` (плюс `id` привязки); первый импорт потока не пишет `external_change` (это появление базы, а не изменение); `fetch` бросает `LockBusy` как есть (409 — на стороне API), ошибки Keitaro — доменные 502, неизвестная кампания — 404; `details` события — `{"changes": external_changes}`; дальше — только ревью оркестратора.

@@ -2,12 +2,15 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from typing import Literal, cast
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import clock, errors
-from app.api.schemas import CampaignList
+from app.api.schemas import CampaignList, CampaignListItem
+from app.config import get_settings
 from app.db import read_session, write_tx
 from app.keitaro.errors import KeitaroError, KeitaroNotFound
 from app.keitaro.provider import get_client
@@ -15,13 +18,23 @@ from app.keitaro.schemas import KCampaign
 from app.locks import campaign_locks
 from app.models import Campaign, Stream, StreamEvent, StreamOffer
 from app.observability import get_request_id
-from app.queries import find_pending, load_bindings, load_campaign, load_streams, offers_by_ids
+from app.queries import (
+    find_pending,
+    get_meta,
+    load_bindings,
+    load_campaign,
+    load_streams,
+    offers_by_ids,
+    set_meta,
+)
 from app.services import shares
 from app.services.merge import BindingState, RawStream, RemoteOffer, merge, parse_remote
 from app.services.notices import Notice
 from app.services.push_decision import check_raw
 
 _OFFER_SCHEMA = "landings"
+# Ключ `meta`: когда отправлен последний успешный запрос списка кампаний.
+_LISTED_AT_KEY = "campaigns_listed_at"
 # Поля `Campaign`, которые Keitaro может не прислать: тогда прежнее значение сохраняется.
 _OPTIONAL_CAMPAIGN_FIELDS = ("domain_id", "group_id", "traffic_source_id", "state")
 
@@ -112,8 +125,62 @@ async def open_campaign(campaign_id: int) -> None:
 
 
 async def list_campaigns(refresh: Literal["auto", "force"]) -> CampaignList:
-    """Список кампаний с обновлением из Keitaro; при его ошибке — кэш и `stale=True`."""
-    raise NotImplementedError
+    """Список кампаний с обновлением из Keitaro; при его ошибке — кэш и `stale=True`.
+
+    `auto` обращается к Keitaro, только если прошлое обновление старше `CAMPAIGNS_LIST_TTL_SECONDS`,
+    `force` — всегда. Потоки не запрашиваются и локальные данные потоков не меняются.
+    """
+    if refresh == "force" or await _campaign_list_expired():
+        requested_at = clock.now()
+        try:
+            remote = await get_client().list_campaigns()
+        except KeitaroError as error:
+            return await _cached_campaign_list(stale_reason=_keitaro_failure(error).detail)
+        async with write_tx() as session:
+            await _apply_campaign_list(session, remote, requested_at)
+    return await _cached_campaign_list()
+
+
+# --- Список кампаний ---
+
+
+async def _campaign_list_expired() -> bool:
+    async with read_session() as session:
+        listed_at = await get_meta(session, _LISTED_AT_KEY)
+    if listed_at is None:
+        return True
+    ttl = timedelta(seconds=get_settings().campaigns_list_ttl_seconds)
+    return clock.now() - datetime.fromisoformat(listed_at) >= ttl
+
+
+async def _apply_campaign_list(
+    session: AsyncSession, remote: list[KCampaign], requested_at: datetime
+) -> None:
+    """Сохранить ответ `GET /campaigns` и пометить пропавшие из него кампании."""
+    for campaign in remote:
+        row = await _upsert_campaign(session, campaign)
+        row.listed_at = requested_at
+    received = {campaign.id for campaign in remote}
+    # Кампании, сохранённой после отправки запроса (создаватор, Fetch), в ответе могло ещё не быть.
+    known = await session.scalars(select(Campaign).where(Campaign.listed_at <= requested_at))
+    for row in known:
+        if row.id not in received:
+            row.deleted_in_keitaro = True
+    await set_meta(session, _LISTED_AT_KEY, requested_at.isoformat())
+
+
+async def _cached_campaign_list(stale_reason: str | None = None) -> CampaignList:
+    """Список из БД, новые кампании сначала."""
+    async with read_session() as session:
+        rows = await session.scalars(select(Campaign).order_by(Campaign.id.desc()))
+        items = [CampaignListItem.model_validate(row, from_attributes=True) for row in rows]
+        listed_at = await get_meta(session, _LISTED_AT_KEY)
+    return CampaignList(
+        items=items,
+        listed_at=None if listed_at is None else datetime.fromisoformat(listed_at),
+        stale=stale_reason is not None,
+        stale_reason=stale_reason,
+    )
 
 
 # --- Кампания ---
