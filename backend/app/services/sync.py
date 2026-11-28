@@ -8,10 +8,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import clock, errors
 from app.api.schemas import CampaignList
+from app.db import read_session, write_tx
+from app.keitaro.errors import KeitaroError, KeitaroNotFound
+from app.keitaro.provider import get_client
 from app.keitaro.schemas import KCampaign
+from app.locks import campaign_locks
 from app.models import Campaign, Stream, StreamEvent, StreamOffer
 from app.observability import get_request_id
-from app.queries import find_pending, load_bindings, load_streams, offers_by_ids
+from app.queries import find_pending, load_bindings, load_campaign, load_streams, offers_by_ids
 from app.services import shares
 from app.services.merge import BindingState, RawStream, RemoteOffer, merge, parse_remote
 from app.services.notices import Notice
@@ -35,7 +39,32 @@ class FetchResult:
 
 
 async def fetch(campaign_id: int) -> FetchResult:
-    raise NotImplementedError
+    """Получить потоки кампании из Keitaro и слить их с локальными данными под блокировкой кампании.
+
+    Блокировка занята — `app.errors.LockBusy`. Неизвестной кампании нет в Keitaro —
+    `campaign_not_found`; прочая ошибка Keitaro — `keitaro_*` (502), локальные данные не меняются.
+    """
+    async with campaign_locks.holding(campaign_id):
+        async with read_session() as session:
+            local = await load_campaign(session, campaign_id)
+        client = get_client()
+        try:
+            campaign: KCampaign | Campaign = (
+                local if local is not None else await client.get_campaign(campaign_id)
+            )
+            remote_streams = await client.list_streams(campaign_id)
+        except KeitaroNotFound:
+            if local is None:
+                raise errors.campaign_not_found(campaign_id) from None
+            return await _mark_campaign_deleted(campaign_id)
+        except KeitaroError as error:
+            raise _keitaro_failure(error, campaign_id) from error
+        # Транзакция открывается после HTTP: черновик читается внутри неё, вместе со всеми правками.
+        async with write_tx() as session:
+            applied = await apply_remote_streams(
+                session, campaign, [stream.to_raw() for stream in remote_streams]
+            )
+        return FetchResult(notices=applied.notices)
 
 
 async def apply_remote_streams(
@@ -76,7 +105,10 @@ async def apply_remote_streams(
 
 async def open_campaign(campaign_id: int) -> None:
     """Fetch перед показом карточки, если кампании нет локально или она не синхронизирована."""
-    raise NotImplementedError
+    async with read_session() as session:
+        campaign = await load_campaign(session, campaign_id)
+    if campaign is None or not campaign.synced:
+        await fetch(campaign_id)
 
 
 async def list_campaigns(refresh: Literal["auto", "force"]) -> CampaignList:
@@ -85,6 +117,28 @@ async def list_campaigns(refresh: Literal["auto", "force"]) -> CampaignList:
 
 
 # --- Кампания ---
+
+
+async def _mark_campaign_deleted(campaign_id: int) -> FetchResult:
+    """Кампании больше нет в Keitaro: только пометка, потоки и привязки остаются."""
+    async with write_tx() as session:
+        row = await session.get(Campaign, campaign_id)
+        if row is None:
+            raise errors.campaign_not_found(campaign_id)
+        row.deleted_in_keitaro = True
+    notice = Notice(level="warning", code="campaign_deleted", text="Кампания удалена в Keitaro")
+    return FetchResult(notices=[notice])
+
+
+def _keitaro_failure(error: KeitaroError, campaign_id: int | None = None) -> errors.DomainError:
+    """Ошибка клиента Keitaro → доменная ошибка 502 с тем же кодом."""
+    factories = {
+        "keitaro_unavailable": errors.keitaro_unavailable,
+        "keitaro_auth_failed": errors.keitaro_auth_failed,
+    }
+    factory = factories.get(error.code, errors.keitaro_error)
+    context = None if campaign_id is None else {"campaign_id": campaign_id}
+    return factory(error.status, error.message, context)
 
 
 async def _campaign_row(session: AsyncSession, campaign: KCampaign | Campaign) -> Campaign:

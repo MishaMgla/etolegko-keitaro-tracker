@@ -41,8 +41,8 @@ backend/tests/integration/test_sync_list.py
 ## План
 
 - [x] 1. `apply_remote_streams` (внутри уже открытой `write_tx`): upsert потоков; исчезнувшие → `deleted_in_keitaro`; для офферных — `parse_remote`; **если проблемы есть** (`duplicates` → `has_duplicates`, `invalid_state`/`invalid_shape`/`not_landings` → `invalid_remote_state`) — поток помечается, `merge` **не вызывается**, оба локальных слоя не трогаются (контракт `merge.parse_remote`); иначе `merge(..., normalize_pending=stream.normalize_pending)`, при `needs_recompute` — `shares.recompute` по активным строкам; `external_change` при `base_changed`; поток с `pending` — пропуск слияния + notice `push_checking`.
-- [ ] 2. `fetch`: блокировка → (`get_campaign`, если кампании нет локально) → `list_streams` → `write_tx` с `apply_remote_streams` → `synced=True`; 404 кампании → `deleted_in_keitaro`; ошибки сети и 401 → данные не тронуты.
-- [ ] 3. `open_campaign`: нет локально или `synced=False` → `fetch`; иначе ничего.
+- [x] 2. `fetch`: блокировка → (`get_campaign`, если кампании нет локально) → `list_streams` → `write_tx` с `apply_remote_streams` → `synced=True`; 404 кампании → `deleted_in_keitaro`; ошибки сети и 401 → данные не тронуты.
+- [x] 3. `open_campaign`: нет локально или `synced=False` → `fetch`; иначе ничего.
 - [ ] 4. `list_campaigns`: `auto` — Keitaro только если `campaigns_listed_at` старше TTL; `force` — всегда; пропавшие → `deleted_in_keitaro`; ошибка Keitaro → кэш + `stale=True`.
 - [ ] 5. Тесты, `verify`.
 
@@ -85,4 +85,4 @@ _(пусто)_
 
 ## Журнал
 
-итерация 1: сделан п. 1 (`apply_remote_streams` и его тесты); дальше — п. 2–5.
+итерация 1: сделаны п. 1–3 (`apply_remote_streams`, `fetch`, `open_campaign` и тесты); дальше — п. 4–5.
