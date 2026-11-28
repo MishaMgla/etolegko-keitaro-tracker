@@ -59,7 +59,13 @@ function OffersTable({ stream }: { stream: StreamView }) {
             row={row}
             pushError={stream.last_push_error?.offer_id === row.offer_id}
             streamId={stream.id}
-            actionsSlot={<OfferActions row={row} streamId={stream.id} disabled={!!stream.readonly_reason} />}
+            actionsSlot={
+              <OfferActions
+                row={row}
+                streamId={stream.id}
+                disabled={!!stream.readonly_reason || !!stream.push}
+              />
+            }
           />
         ))}
         {stream.offers.length === 0 && (
@@ -140,7 +146,7 @@ export function StreamCard({ stream, actionsSlot, bannersSlot, footerSlot }: Str
         {bannersSlot}
         {stream.is_offer_stream && <OffersTable stream={stream} />}
         {stream.is_offer_stream && (
-          <AddOfferControl streamId={stream.id} disabled={!!stream.readonly_reason} />
+          <AddOfferControl streamId={stream.id} disabled={!!stream.readonly_reason || !!stream.push} />
         )}
         {stream.is_offer_stream && <PushBar stream={stream} />}
         {footerSlot}

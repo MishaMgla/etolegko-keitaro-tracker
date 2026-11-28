@@ -359,6 +359,19 @@ describe('CreateCampaignPage: ошибки', () => {
     expect(nameInput()).toHaveAccessibleDescription('Имя занято');
   });
 
+  it.each([
+    ['create_campaign', 'создание кампании'],
+    ['create_flow_1', 'создание Flow 1'],
+    ['create_flow_2', 'создание Flow 2'],
+    ['save_local', 'сохранение в базе'],
+  ])('показывает этап сбоя %s', async (step, label) => {
+    failWith('POST', '/api/campaigns', 502, 'keitaro_error', { context: { step } });
+    const { user, submitButton, fill } = setup();
+    await fill();
+    await user.click(submitButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent(`Этап: ${label}`);
+  });
+
   it('на 502 показывает ID кампании, «откат не выполнен» и копирует полный request_id', async () => {
     server.use(
       http.post('/api/campaigns', () =>

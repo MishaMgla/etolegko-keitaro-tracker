@@ -86,6 +86,52 @@ describe('Действия оффера', () => {
     release();
   });
 
+  it.each([false, true])(
+    'блокирует правки при незавершённой публикации (outcome_unknown=%s)',
+    async (unknown) => {
+      const stream = makeStreamView({
+        dirty: true,
+        share_sum_invalid: true,
+        offers: [
+          makeOfferRow(),
+          makeOfferRow({ offer_id: 102, pinned: true }),
+          makeOfferRow({ offer_id: 103, status: 'removed' }),
+        ],
+      });
+      const { user, rerender } = renderWithProviders(<StreamCard stream={stream} />);
+      await user.click(screen.getAllByRole('button', { name: 'Действия оффера' })[0]);
+      rerender(
+        <StreamCard
+          stream={{
+            ...stream,
+            push: {
+              status: 'pending',
+              outcome_unknown: unknown,
+              settling_until: null,
+              started_at: '2026-11-28T12:00:00Z',
+            },
+          }}
+        />,
+      );
+      expect(screen.getByRole('menuitem', { name: 'Закрепить' })).toHaveAttribute('data-disabled');
+      expect(screen.getByRole('menuitem', { name: 'Удалить' })).toHaveAttribute('data-disabled');
+      for (const name of [
+        'Закрепить',
+        'Открепить',
+        'Удалить',
+        'Вернуть',
+        'Действия оффера',
+        'Оффер',
+        'Добавить',
+        'Выровнять доли',
+      ]) {
+        for (const button of screen.getAllByRole('button', { name, hidden: true }))
+          expect(button).toBeDisabled();
+      }
+      expect(screen.getByRole('button', { name: 'История', hidden: true })).toBeEnabled();
+    },
+  );
+
   it('сохраняет недоступный пункт возврата с пояснением в меню', async () => {
     const { user } = renderWithProviders(
       <StreamCard
