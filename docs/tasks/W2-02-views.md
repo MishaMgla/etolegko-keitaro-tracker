@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 2 |
 | Сложность | M |
 | Требования PRD | ED-2, ED-12 (данные), ED-14, ED-15, ED-16, SH-6 (флаг) |
@@ -39,7 +39,7 @@ backend/tests/integration/test_views.py
 
 ## План
 
-- [ ] 1. `stream_view`: `is_offer_stream` (`schema == "landings"`), строки `OfferRow` по `sort_order` с `changed.{membership,pin,share}` и `in_catalog`; не офферный поток → `offers: []`.
+- [x] 1. `stream_view`: `is_offer_stream` (`schema == "landings"`), строки `OfferRow` по `sort_order` с `changed.{membership,pin,share}` и `in_catalog`; не офферный поток → `offers: []`.
 - [ ] 2. Флаги: `dirty`, `changes_count` (членство или pin), `shares_changed`, `share_sum_invalid` (активные есть, сумма ≠ 100, независимо от `dirty`), `active_share_sum`, `normalize_pending`, `readonly_reason` (`deleted_in_keitaro` / `campaign_deleted` / `has_duplicates` / `invalid_remote_state`).
 - [ ] 3. `push`: есть `pending` → `{status:"pending", outcome_unknown, settling_until, started_at}`; `outcome_unknown` также `true`, если `pending`, а ID нет в `campaign_locks.in_flight_pushes`; `settling_until = ambiguous_at + PUSH_SETTLE_SECONDS`.
 - [ ] 4. `last_push_error` из `queries.latest_push_error`.
@@ -82,4 +82,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+итерация 1: пункт 1 — `stream_view` со строками офферов (имя — снимок из привязки, страны и `in_catalog` из кэша; нет потока → 404), тесты; дальше — флаги
