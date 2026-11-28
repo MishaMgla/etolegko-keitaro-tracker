@@ -161,6 +161,13 @@ async def test_add_archived_offer_is_rejected() -> None:
     await assert_rejected(editor.add_offer(STREAM_ID, C), "offer_already_bound")
 
 
+@pytest.mark.parametrize("status", ["active", "removed"])
+async def test_add_bound_offer_missing_from_catalog_is_already_bound(status: str) -> None:
+    await prepare({"offer_id": A, "status": status, "base_status": status}, catalog=())
+
+    await assert_rejected(editor.add_offer(STREAM_ID, A), "offer_already_bound")
+
+
 async def test_add_disabled_offer_is_rejected() -> None:
     await prepare({"offer_id": A, "status": "disabled", "base_status": "disabled"})
 
@@ -211,6 +218,17 @@ async def test_remove_unpublished_offer_deletes_row() -> None:
 
     # Поток снова «белый»: строки нет, доли вернулись к исходным.
     assert await read_rows() == before
+
+
+async def test_remove_unpublished_offer_restores_uneven_base() -> None:
+    await prepare(*white(60, 40))
+    before = await read_rows()
+    await editor.add_offer(STREAM_ID, C)
+
+    await editor.remove_offer(STREAM_ID, C)
+
+    assert await read_rows() == before
+    assert await load_flag() is False
 
 
 async def test_remove_last_active_offer_leaves_archive() -> None:

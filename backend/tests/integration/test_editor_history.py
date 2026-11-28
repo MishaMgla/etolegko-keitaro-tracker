@@ -196,6 +196,20 @@ async def test_failed_event_insert_rolls_back_the_action(monkeypatch: pytest.Mon
     assert await events_count() == 0
 
 
+async def test_failed_cancel_restores_unpublished_pinned_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    await prepare(*white(100))
+    await editor.add_offer(STREAM_ID, B)
+    await editor.pin(STREAM_ID, B)
+    rows, count = await read_rows(), await events_count()
+    monkeypatch.setattr(editor, "get_request_id", _fail)
+
+    with pytest.raises(RuntimeError, match="сбой теста"):
+        await editor.cancel(STREAM_ID)
+
+    assert await read_rows() == rows
+    assert await events_count() == count
+
+
 # --- Чтение ---
 
 

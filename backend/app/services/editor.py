@@ -39,12 +39,12 @@ async def add_offer(stream_id: int, offer_id: int) -> EditorResult:
     """Добавить оффер из каталога в конец потока и пересчитать доли."""
 
     async def change(s: AsyncSession, stream: Stream, rows: list[StreamOffer]) -> list[Notice]:
-        offer = (await offers_by_ids(s, [offer_id])).get(offer_id)
-        if offer is None:
-            raise errors.offer_not_in_catalog(offer_id)
         # Архивную привязку возвращает только Bring back.
         if any(row.offer_id == offer_id for row in rows):
             raise errors.offer_already_bound(offer_id)
+        offer = (await offers_by_ids(s, [offer_id])).get(offer_id)
+        if offer is None:
+            raise errors.offer_not_in_catalog(offer_id)
         added = StreamOffer(
             stream_id=stream.id,
             offer_id=offer_id,
@@ -197,7 +197,13 @@ async def _act(
         before = _shares_by_offer(rows)
         notices = await change(s, stream, rows)
         # Запрос сам сбрасывает изменения в БД и уже не видит удалённых строк.
-        after = _shares_by_offer(await load_bindings(s, stream_id))
+        current = await load_bindings(s, stream_id)
+        if not stream.normalize_pending and all(
+            row.status == row.base_status and row.pinned == row.base_pinned for row in current
+        ):
+            for row in current:
+                row.share = row.base_share
+        after = _shares_by_offer(current)
         changed = before != after
         s.add(
             StreamEvent(
