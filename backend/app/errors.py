@@ -68,7 +68,7 @@ def offer_binding_not_found(offer_id: int) -> DomainError:
 
 
 def push_conflict() -> DomainError:
-    return DomainError("push_conflict", 409, "Поток изменён в Keitaro: выполните Fetch")
+    return DomainError("push_conflict", 409, "Поток изменён в Keitaro: нажмите «Получить потоки»")
 
 
 def push_settling(retry_after_seconds: int) -> DomainError:

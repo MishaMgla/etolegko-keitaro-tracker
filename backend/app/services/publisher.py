@@ -34,7 +34,7 @@ _logger = get_logger(__name__)
 
 # Тексты `stream_pushes.error_detail`: их видит пользователь в `last_push_error`.
 _ERROR_DETAILS = {
-    "push_conflict": "Поток изменён в Keitaro: выполните Fetch",
+    "push_conflict": "Поток изменён в Keitaro: нажмите «Получить потоки»",
     "stream_deleted": "Поток удалён в Keitaro",
     "stream_invalid": "Состояние потока в Keitaro не поддерживается",
     "keitaro_unavailable": "Keitaro недоступен: публикацию можно повторить",
