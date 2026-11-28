@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 5 |
 | Сложность | S |
 | Требования PRD | NFR-3, NFR-8, SUB-6 |
@@ -33,10 +33,10 @@ Makefile
 
 ## План
 
-- [ ] 1. Джоба `backend`: `pytest --cov=app` с `--disable-socket`; пороги — `coverage report --include='app/services/*' --fail-under=80` и отдельно `app/services/shares.py`, `merge.py`, `snapshot.py`, `push_decision.py` = 100%; отчёт покрытия в артефакт.
-- [ ] 2. Шаг `perf` (`pytest -m perf`).
-- [ ] 3. Проверить, что джобы `types`, `fake`, `frontend`, `e2e`, `docker` есть и зависят друг от друга разумно (e2e после сборки образов).
-- [ ] 4. Цели `make coverage`, `make perf`.
+- [x] 1. Джоба `backend`: `pytest --cov=app` с `--disable-socket`; пороги — `coverage report --include='app/services/*' --fail-under=80` и отдельно `app/services/shares.py`, `merge.py`, `snapshot.py`, `push_decision.py` = 100%; отчёт покрытия в артефакт.
+- [x] 2. Шаг `perf` (`pytest -m perf`).
+- [x] 3. Проверить, что джобы `types`, `fake`, `frontend`, `e2e`, `docker` есть и зависят друг от друга разумно (e2e после сборки образов).
+- [x] 4. Цели `make coverage`, `make perf`.
 - [ ] 5. `verify`.
 
 ## Тесты
@@ -59,9 +59,9 @@ make perf
 ## Критерии приёмки
 
 - [ ] `verify` проходит целиком.
-- [ ] Изменены только файлы из «Владеет».
-- [ ] Пороги покрытия соответствуют NFR-3 и SH-7.
-- [ ] В CI нет секретов; e2e работает на fake.
+- [x] Изменены только файлы из «Владеет».
+- [x] Пороги покрытия соответствуют NFR-3 и SH-7.
+- [x] В CI нет секретов; e2e работает на fake.
 
 ## Блокеры
 
@@ -69,4 +69,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+итерация 1: добавлены проверки покрытия и perf, джоба Docker и зависимость e2e; дальше раннер проверит verify после зависания pytest в песочнице.
