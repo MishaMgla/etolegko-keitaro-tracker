@@ -5,11 +5,12 @@
 # Итог пишется в .ralph/logs/<ID>/result.json (result, reason, sha).
 set -euo pipefail
 
-TASK_FILE=""; BASE=""; ENGINE="claude"; MODEL="sonnet"; MAX_ITER=12; ITER_TIMEOUT=1800; VERIFY_TIMEOUT=1800
+TASK_FILE=""; BASE=""; ENGINE="claude"; MODEL="sonnet"; MAX_ITER=12; ITER_TIMEOUT=1800; VERIFY_TIMEOUT=1800; VERIFY_ONLY=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --base) BASE="$2"; shift 2 ;; --engine) ENGINE="$2"; shift 2 ;; --model) MODEL="$2"; shift 2 ;;
     --max-iter) MAX_ITER="$2"; shift 2 ;; --iter-timeout) ITER_TIMEOUT="$2"; shift 2 ;;
+    --verify-only) VERIFY_ONLY=1; shift ;;  # оркестратор: без движка — проверить границы, verify и выставить review
     -h|--help) sed -n '2,5p' "$0"; exit 0 ;; *) TASK_FILE="$1"; shift ;;
   esac
 done
@@ -67,6 +68,14 @@ commit_owned() {  # проверка границ ДО коммита (инде�
   git diff --cached --quiet || git commit -qm "$1 [$TASK_ID]"
 }
 
+if [[ $VERIFY_ONLY -eq 1 ]]; then
+  v="$(commit_owned "wip: незакоммиченное перед проверкой оркестратора")" || result max_iter "нарушение владения: $v" 4
+  vlog="$LOG_DIR/verify-orchestrator-only.log"
+  if timeout "$VERIFY_TIMEOUT" bash -e -o pipefail -c "$VERIFY" >"$vlog" 2>&1 && [[ -z "$(git status --porcelain)" ]]; then
+    tm set-status "$TASK_FILE" review; commit_owned "chore(tasks): готово к ревью (проверка оркестратора)" >/dev/null; result review "verify прошёл (verify-only)" 0
+  fi
+  result max_iter "verify упал (verify-only), см. $vlog" 4
+fi
 tm set-status "$TASK_FILE" in_progress
 FEEDBACK=""; engine_failures=0; last_reason="нет готовности"
 for ((i = 1; i <= MAX_ITER; i++)); do
