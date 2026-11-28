@@ -57,6 +57,7 @@ function OffersTable({ stream }: { stream: StreamView }) {
           <OfferRow
             key={row.offer_id}
             row={row}
+            pushError={stream.last_push_error?.offer_id === row.offer_id}
             streamId={stream.id}
             actionsSlot={<OfferActions row={row} streamId={stream.id} disabled={!!stream.readonly_reason} />}
           />

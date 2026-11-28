@@ -1,13 +1,14 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 
 import type { OfferRow as OfferRowData } from '@/api/types';
 import { Table, TableBody } from '@/components/ui/table';
-import { makeOfferRow, type OfferRowOverrides } from '@/test/factories';
+import { makeStreamView, makeOfferRow, type OfferRowOverrides } from '@/test/factories';
 import { renderWithProviders } from '@/test/render';
 
 import { OfferRow } from './OfferRow';
+import { StreamCard } from './StreamCard';
 
 const STATUS_LABELS = ['Активен', 'Удалён', 'Отключён в Keitaro', 'Не опубликован'];
 
@@ -104,4 +105,19 @@ describe('OfferRow', () => {
   it('без слота последняя ячейка пуста', () => {
     expect(renderRow().lastElementChild).toBeEmptyDOMElement();
   });
+});
+
+it('выделяет только оффер с ошибкой последней публикации', () => {
+  renderWithProviders(
+    <StreamCard
+      stream={makeStreamView({ last_push_error: { code: 'invalid_offer', detail: 'Ошибка', offer_id: 102 } })}
+    />,
+  );
+  const rows = screen.getAllByRole('row');
+  const failed = rows.find((row) => row.dataset.offerId === '102')!;
+  const other = rows.find((row) => row.dataset.offerId === '101')!;
+  expect(failed).toHaveClass('bg-red-50');
+  expect(within(failed).getByText('Ошибка публикации')).toBeInTheDocument();
+  expect(other).not.toHaveClass('bg-red-50');
+  expect(within(other).queryByText('Ошибка публикации')).not.toBeInTheDocument();
 });
