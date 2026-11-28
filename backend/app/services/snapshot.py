@@ -27,32 +27,44 @@ class Snapshot:
 def build(bindings: Sequence[BindingState]) -> Snapshot:
     """Снимок черновика: что отправить в Keitaro, что удалить и какие pin подтвердить.
 
-    Всё, кроме `removed`, попадает в `offers` со своим `status` (`disabled` — без изменений);
-    неизвестный `status` не отбрасывается — его отклонит `validate`. `pins` — по всем строкам.
+    Всё, кроме `removed`, попадает в `offers`. Строка `disabled` уходит с базовыми `state` и `share`
+    (как пришла из Keitaro), остальные — с черновыми; неизвестный `status` не отбрасывается — его
+    отклонит `validate`. `pins` — по всем строкам.
     """
     rows = sorted(bindings, key=lambda row: row.sort_order)
     # Отличие в `status` или `share` меняет список офферов в Keitaro, отличие в `pinned` — только базу.
-    offers_changed = any((row.status, row.share) != (row.base_status, row.base_share) for row in rows)
+    # Черновая доля `disabled` в Keitaro не уходит, поэтому изменением списка не является.
+    offers_changed = any(
+        row.status != "disabled" and (row.status, row.share) != (row.base_status, row.base_share)
+        for row in rows
+    )
     pins_changed = any(row.pinned != row.base_pinned for row in rows)
     return Snapshot(
-        offers=tuple((row.offer_id, row.status, row.share) for row in rows if row.status != "removed"),
+        offers=tuple(_target(row) for row in rows if row.status != "removed"),
         removed=frozenset(row.offer_id for row in rows if row.status == "removed"),
         pins={row.offer_id: row.pinned for row in rows},
         pin_only=pins_changed and not offers_changed,
     )
 
 
+def _target(row: BindingState) -> OfferTriple:
+    """Тройка, которую получит Keitaro: отключением и долей `disabled` управляет только он."""
+    if row.status == "disabled":
+        return (row.offer_id, row.base_status, row.base_share)
+    return (row.offer_id, row.status, row.share)
+
+
 def validate(snapshot: Snapshot, confirm_empty: bool, has_duplicates: bool) -> list[FieldError]:
     """Можно ли публиковать снимок; пустой список — можно.
 
-    `field` ошибки — её машинный код: `duplicates`, `invalid_state`, `invalid_share` (доля не целое
-    0..100), `invalid_share_sum`, `empty_push_not_confirmed`. Последние два совпадают с кодами
-    фабрик `app.errors`. При `invalid_share` сумма не проверяется.
+    `field` ошибки — её машинный код: `stream_has_duplicates`, `invalid_state`, `invalid_share` (доля
+    не целое 0..100), `invalid_share_sum`, `empty_push_not_confirmed`. Последние два совпадают с
+    кодами фабрик `app.errors`. При `invalid_share` сумма не проверяется.
     """
     found: list[FieldError] = []
     offer_ids = [offer_id for offer_id, _, _ in snapshot.offers]
     if has_duplicates or len(set(offer_ids)) != len(offer_ids):
-        found.append({"field": "duplicates", "message": "В потоке есть повторяющиеся офферы"})
+        found.append({"field": "stream_has_duplicates", "message": "В потоке есть повторяющиеся офферы"})
     for offer_id, state, _ in snapshot.offers:
         if state not in _OFFER_STATES:
             message = f"Неизвестное состояние оффера {offer_id}: {state}"

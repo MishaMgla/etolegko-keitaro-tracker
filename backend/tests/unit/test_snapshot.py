@@ -50,6 +50,18 @@ def test_build_keeps_disabled_offer_with_original_share() -> None:
     assert snapshot.removed == frozenset()
 
 
+def test_build_takes_disabled_offer_from_base() -> None:
+    snapshot = build([row(1, share=100), row(2, "disabled", 10, base_share=40)])
+
+    assert snapshot.offers == ((1, "active", 100), (2, "disabled", 40))
+
+
+def test_build_takes_disabled_state_from_base() -> None:
+    snapshot = build([row(1, "disabled", 10, base_status="active", base_share=40)])
+
+    assert snapshot.offers == ((1, "active", 40),)
+
+
 def test_build_puts_removed_into_removed_not_offers() -> None:
     snapshot = build(
         [
@@ -93,6 +105,10 @@ def test_build_keeps_unknown_status_for_validation() -> None:
             [row(1, share=50, pinned=True, base_pinned=False), row(2, share=50), row(3, "removed", 0)],
             id="pin-among-unchanged",
         ),
+        pytest.param(
+            [row(1, pinned=True, base_pinned=False), row(2, "disabled", 10, base_share=40)],
+            id="pin-and-disabled-draft-share",
+        ),
     ],
 )
 def test_pin_only_when_only_pins_differ(rows: list[BindingState]) -> None:
@@ -111,6 +127,14 @@ def test_pin_only_when_only_pins_differ(rows: list[BindingState]) -> None:
         pytest.param(
             [row(1, pinned=True, base_pinned=False), row(2, base_status="none", base_share=0)],
             id="pin-and-added",
+        ),
+        # «Pin A100 + Add B0»: членство изменилось, пусть и с нулевой долей.
+        pytest.param(
+            [
+                row(1, share=100, pinned=True, base_pinned=False),
+                row(2, share=0, base_status="none"),
+            ],
+            id="pin-and-added-with-zero-share",
         ),
     ],
 )
@@ -172,11 +196,11 @@ def test_validate_empty_push_requires_confirmation(snapshot: Snapshot) -> None:
 
 
 def test_validate_rejects_stream_with_duplicates() -> None:
-    assert codes(snap((1, "active", 100)), has_duplicates=True) == ["duplicates"]
+    assert codes(snap((1, "active", 100)), has_duplicates=True) == ["stream_has_duplicates"]
 
 
 def test_validate_rejects_repeated_offer_in_snapshot() -> None:
-    assert codes(snap((1, "active", 50), (1, "active", 50))) == ["duplicates"]
+    assert codes(snap((1, "active", 50), (1, "active", 50))) == ["stream_has_duplicates"]
 
 
 def test_validate_rejects_unknown_state() -> None:
@@ -197,7 +221,11 @@ def test_validate_rejects_bad_share(state: str, share: Any) -> None:
 def test_validate_reports_all_problems() -> None:
     snapshot = snap((1, "weird", 0), (2, "active", 90))
 
-    assert codes(snapshot, has_duplicates=True) == ["duplicates", "invalid_state", "invalid_share_sum"]
+    assert codes(snapshot, has_duplicates=True) == [
+        "stream_has_duplicates",
+        "invalid_state",
+        "invalid_share_sum",
+    ]
 
 
 # --- as_set ---

@@ -46,7 +46,7 @@ backend/tests/unit/test_push_decision.py
 - [x] 4. `check_raw` (по сырому ответу: дубли, неизвестный state, не landings), `decide_before_put`, `decide_recovery` с правилом settle.
 - [x] 5. Тесты, `verify`.
 
-- [ ] 6. **Доработка по ревью оркестратора (Codex sol):**
+- [x] 6. **Доработка по ревью оркестратора (Codex sol):**
   - `check_raw` проверяет форму каждой строки сырого ответа: `offer_id` — int, `state` — str, `share` — int в 0..100; нарушение → проблема `invalid_shape` (без исключений `KeyError`/`TypeError`); тесты: строка без `share`, `offer_id: []`, `share: "50"`, `share: 101`;
   - `build`: строка `disabled` попадает в снимок со **своими базовыми** `state`/`share` (как пришло из Keitaro), а не с долей черновика; тест: `disabled` с `base_share=40`, `share=10` → в снимке `disabled/40`;
   - тест `pin_only`: «Pin A100 + Add B0» → `pin_only=False` (изменение членства с нулевой долей — не только pin);
@@ -87,3 +87,5 @@ _(пусто)_
 ## Журнал
 
 итерация 1: сделал `build`, `validate` (`FieldError.field` — код ошибки), `as_set`, `push_decision` и тесты, `verify` прошёл (99 тестов, покрытие 100%); дальше — ревью
+
+итерация 1: доработка по ревью (п. 6): `check_raw` → `invalid_shape` (при нестроковом/отсутствующем `state` вместе с `invalid_state`; потребителям `check_raw` относить `invalid_shape` к `invalid_remote_state`), `disabled` в снимке берётся из базы и не влияет на `pin_only`, код `stream_has_duplicates`; `verify` прошёл (128 тестов, покрытие 100%), весь backend — 502 теста; дальше — ревью

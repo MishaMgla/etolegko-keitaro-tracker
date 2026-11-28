@@ -62,18 +62,64 @@ def test_check_raw_duplicates(offers: list[dict[str, Any]]) -> None:
     assert check_raw(raw(offers)) == ["duplicates"]
 
 
+@pytest.mark.parametrize("state", ["weird", ""])
+def test_check_raw_invalid_state(state: str) -> None:
+    assert check_raw(raw([offer(1, state), offer(2, share=0)])) == ["invalid_state"]
+
+
 @pytest.mark.parametrize(
     "broken",
     [
-        pytest.param(offer(1, "weird"), id="unknown"),
-        pytest.param(offer(1, ""), id="empty"),
         pytest.param({"offer_id": 1, "share": 100}, id="missing"),
         pytest.param({"offer_id": 1, "share": 100, "state": None}, id="null"),
         pytest.param({"offer_id": 1, "share": 100, "state": ["active"]}, id="not-a-string"),
     ],
 )
-def test_check_raw_invalid_state(broken: dict[str, Any]) -> None:
-    assert check_raw(raw([broken, offer(2, share=0)])) == ["invalid_state"]
+def test_check_raw_state_of_wrong_type(broken: dict[str, Any]) -> None:
+    assert check_raw(raw([broken, offer(2, share=0)])) == ["invalid_shape", "invalid_state"]
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        pytest.param({"offer_id": 1, "state": "active"}, id="no-share"),
+        pytest.param({"offer_id": 1, "state": "active", "share": None}, id="share-null"),
+        pytest.param({"offer_id": 1, "state": "active", "share": "50"}, id="share-string"),
+        pytest.param({"offer_id": 1, "state": "active", "share": 50.0}, id="share-float"),
+        pytest.param({"offer_id": 1, "state": "active", "share": True}, id="share-bool"),
+        pytest.param({"offer_id": 1, "state": "active", "share": []}, id="share-list"),
+        pytest.param({"offer_id": 1, "state": "active", "share": -1}, id="share-negative"),
+        pytest.param({"offer_id": 1, "state": "active", "share": 101}, id="share-over-100"),
+        pytest.param({"state": "active", "share": 100}, id="no-offer-id"),
+        pytest.param({"offer_id": [], "state": "active", "share": 100}, id="offer-id-list"),
+        pytest.param({"offer_id": {}, "state": "active", "share": 100}, id="offer-id-object"),
+        pytest.param({"offer_id": "1", "state": "active", "share": 100}, id="offer-id-string"),
+        pytest.param({"offer_id": True, "state": "active", "share": 100}, id="offer-id-bool"),
+    ],
+)
+def test_check_raw_invalid_shape(broken: dict[str, Any]) -> None:
+    # Дважды: повтор строки с негодным `offer_id` не должен ронять проверку дублей.
+    problems = check_raw(raw([broken, offer(2, share=0), dict(broken)]))
+
+    assert "invalid_shape" in problems
+    assert problems.count("invalid_shape") == 1
+    assert "invalid_state" not in problems
+
+
+@pytest.mark.parametrize("broken", [None, 1, "offer", [1, "active", 100]])
+def test_check_raw_row_is_not_an_object(broken: Any) -> None:
+    assert check_raw(raw([broken, offer(2, share=0)])) == ["invalid_shape"]
+
+
+@pytest.mark.parametrize("share", [0, 100])
+def test_check_raw_accepts_share_bounds(share: int) -> None:
+    assert check_raw(raw([offer(1, share=share)])) == []
+
+
+def test_check_raw_finds_duplicates_among_malformed_rows() -> None:
+    offers = [offer(1), {"offer_id": 1, "state": "active"}, {"offer_id": [], "state": "active", "share": 0}]
+
+    assert check_raw(raw(offers)) == ["duplicates", "invalid_shape"]
 
 
 @pytest.mark.parametrize("schema", ["redirect", "action", ""])
@@ -159,6 +205,31 @@ def test_decide_recovery_conflict_at_any_time(after: timedelta) -> None:
 
 def test_decide_recovery_pin_only_confirms_without_waiting() -> None:
     assert recover(BASE, timedelta(0), snap(BASE, pin_only=True)) == "confirm"
+
+
+@pytest.mark.parametrize(
+    ("settle_seconds", "elapsed", "expected"),
+    [
+        pytest.param(7, timedelta(seconds=7, microseconds=-1), "settling", id="before-7"),
+        pytest.param(7, timedelta(seconds=7), "resend", id="exactly-7"),
+        pytest.param(120, timedelta(seconds=SETTLE), "settling", id="default-is-not-enough"),
+        pytest.param(120, timedelta(seconds=120), "resend", id="exactly-120"),
+        pytest.param(0, timedelta(0), "resend", id="zero"),
+    ],
+)
+def test_decide_recovery_deadline_follows_settle_seconds(
+    settle_seconds: int, elapsed: timedelta, expected: str
+) -> None:
+    decision = decide_recovery(
+        keitaro(BASE),
+        BASE,
+        snap(TARGET),
+        ambiguous_at=AMBIGUOUS_AT,
+        now=AMBIGUOUS_AT + elapsed,
+        settle_seconds=settle_seconds,
+    )
+
+    assert decision == expected
 
 
 def test_decide_recovery_accepts_one_shot_iterables() -> None:
