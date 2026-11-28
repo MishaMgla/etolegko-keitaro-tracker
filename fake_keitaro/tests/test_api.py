@@ -79,6 +79,16 @@ async def test_campaign_with_name_only(client: httpx.AsyncClient) -> None:
     assert (body["domain"], body["group"], body["domain_id"]) == (None, None, None)
 
 
+@pytest.mark.parametrize("field", ["domain_id", "group_id", "traffic_source_id"])
+async def test_campaign_rejects_unknown_reference(
+    client: httpx.AsyncClient, app: FastAPI, field: str
+) -> None:
+    response = await client.post(f"{API}/campaigns", json={**CAMPAIGN_PAYLOAD, field: -1})
+    assert response.status_code == 406
+    assert field in response.json()["error"]
+    assert app.state.fake.campaigns == {}
+
+
 @pytest.mark.parametrize("payload", [{}, {"name": ""}, {"name": "x", "domain_id": "1813"}])
 async def test_create_campaign_invalid(
     client: httpx.AsyncClient, app: FastAPI, payload: dict[str, Any]

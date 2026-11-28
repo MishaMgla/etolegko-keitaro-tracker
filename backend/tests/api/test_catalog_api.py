@@ -15,7 +15,7 @@ from app.api.schemas import (
     OffersStatus,
 )
 from tests.factories import make_binding, make_stream
-from tests.helpers import APP_BASE_URL, ManualClock
+from tests.helpers import APP_BASE_URL, ManualClock, capture_logs
 from tests.keitaro_mock import KeitaroMock, load_fixture
 
 SAMPLE: list[dict[str, Any]] = load_fixture("offers_sample.json")
@@ -67,6 +67,18 @@ async def test_refresh_failure_is_502_and_keeps_cache(
     assert status.count == len(SAMPLE)
     assert status.synced_at is not None
     assert status.last_error is not None
+
+
+async def test_keitaro_error_log_preserves_incoming_request_id(
+    client: httpx.AsyncClient, keitaro_mock: KeitaroMock
+) -> None:
+    keitaro_mock.get("/offers").respond(500, json={"error": "boom"})
+    request_id = "12345678-1234-1234-1234-123456789012"
+    with capture_logs() as logs:
+        response = await client.post("/api/offers/refresh", headers={"X-Request-ID": request_id})
+    assert response.status_code == 502
+    assert response.json()["request_id"] == request_id
+    assert any(event["event"] == "keitaro_call" and event["request_id"] == request_id for event in logs)
 
 
 @pytest.mark.parametrize("origin", [None, "http://evil.test"])

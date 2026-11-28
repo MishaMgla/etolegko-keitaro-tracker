@@ -105,12 +105,14 @@ async def recheck(stream_id: int) -> PushResult:
 async def resolve_from_list(
     session: AsyncSession, stream: Stream, raw: RawStream, push: StreamPush, *, read_started_at: datetime
 ) -> ResolveOutcome:
-    problems = check_raw(raw)
-    if problems:
-        await publisher.finish(push.id, "conflict", "stream_invalid", flag_stream=problems, session=session)
-        return "conflict"
     if push.ambiguous_at is None:
         push.ambiguous_at = clock.now()
+    problems = check_raw(raw)
+    if problems:
+        if read_started_at < push.ambiguous_at + timedelta(seconds=get_settings().push_settle_seconds):
+            return "settling"
+        await publisher.finish(push.id, "conflict", "stream_invalid", flag_stream=problems, session=session)
+        return "conflict"
     rows = [publisher._binding_state(row) for row in await load_bindings(session, stream.id)]
     decision = decide_recovery(
         raw.offers,

@@ -19,7 +19,7 @@ from app.keitaro.schemas import KCampaign
 from app.locks import campaign_locks
 from app.models import Campaign, Stream, StreamEvent, StreamOffer
 from app.queries import find_pending, load_bindings, load_campaign, load_stream
-from app.services import sync
+from app.services import editor, sync
 from app.services.merge import RawStream
 from tests.factories import (
     make_binding,
@@ -524,6 +524,45 @@ async def test_fetch_removed_in_keitaro_never_returns_with_local_add(keitaro_moc
     [event] = await events()
     assert event.shares_before == {str(A): 50, str(B): 50}
     assert event.shares_after == {str(A): 0, str(B): 100}
+
+
+async def test_fetch_local_and_remote_additions_recompute(keitaro_mock: KeitaroMock) -> None:
+    async with write_tx() as s:
+        await make_stream(s)
+        await make_binding(s, STREAM_ID, A, share=34, base_share=50)
+        await make_binding(s, STREAM_ID, B, share=33, base_share=50)
+        await make_binding(s, STREAM_ID, C, share=33, base_status="none")
+    d = 18004
+    result = await fetch_with(keitaro_mock, [(A, "active", 34), (B, "active", 33), (d, "active", 33)])
+    assert [row[1] for row in (await layers()).values()] == [25, 25, 25, 25]
+    assert "shares_recomputed" in codes(result)
+
+
+async def test_fetch_pin_difference_alone_recomputes(keitaro_mock: KeitaroMock) -> None:
+    async with write_tx() as s:
+        await make_stream(s)
+        await make_binding(s, STREAM_ID, A, share=30, base_share=50, pinned=True)
+        await make_binding(s, STREAM_ID, B, share=50, base_share=50)
+    result = await fetch_with(keitaro_mock, [(A, "active", 50), (B, "active", 50)])
+    assert (await layers())[A][:3] == ("active", 30, True)
+    assert (await layers())[B][1] == 70
+    assert "shares_recomputed" in codes(result)
+
+
+async def test_fetch_deleted_pinned_offer_cancel_and_bring_back(keitaro_mock: KeitaroMock) -> None:
+    async with write_tx() as s:
+        await make_stream(s)
+        await make_offer(s, A)
+        await make_binding(s, STREAM_ID, A, share=25, base_share=25, pinned=True, base_pinned=True)
+        await make_binding(s, STREAM_ID, B, share=75, base_share=75)
+        await make_binding(s, STREAM_ID, C, share=0, base_status="none")
+    await fetch_with(keitaro_mock, [(B, "active", 100)])
+    assert (await layers())[A] == white(0, "removed")
+    await editor.cancel(STREAM_ID)
+    assert await layers() == {A: white(0, "removed"), B: white(100)}
+    await editor.restore_offer(STREAM_ID, A)
+    restored = (await layers())[A]
+    assert restored[0] == "active" and not restored[2] and not restored[5]
 
 
 async def test_fetch_matching_add_takes_keitaro_shares(keitaro_mock: KeitaroMock) -> None:

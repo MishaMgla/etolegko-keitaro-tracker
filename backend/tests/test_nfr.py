@@ -14,8 +14,15 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_stack_dependencies() -> None:
     lock = tomllib.loads((ROOT / "backend/uv.lock").read_text())
     assert {"fastapi", "sqlalchemy", "alembic", "aiosqlite"} <= {p["name"] for p in lock["package"]}
+    sqlalchemy = next(p for p in lock["package"] if p["name"] == "sqlalchemy")
+    assert sqlalchemy["version"].split(".")[0] == "2"
     packages = json.loads((ROOT / "frontend/package-lock.json").read_text())["packages"]
-    assert {"node_modules/react", "node_modules/@tanstack/react-query"} <= packages.keys()
+    assert {
+        "node_modules/react",
+        "node_modules/@tanstack/react-query",
+        "node_modules/vite",
+        "node_modules/typescript",
+    } <= packages.keys()
     assert (ROOT / "frontend/components.json").is_file()
 
 

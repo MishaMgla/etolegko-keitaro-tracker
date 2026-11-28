@@ -132,6 +132,24 @@ async def test_failed_rollback_reports_context_log_and_metric(
     assert 'campaign_create_total{result="rollback_failed"} 1.0' in metrics.text
 
 
+@pytest.mark.parametrize("domain", [None, ""])
+async def test_missing_domain_rolls_back(
+    client: httpx.AsyncClient, keitaro_mock: KeitaroMock, domain: str | None
+) -> None:
+    await prepare(keitaro_mock)
+    keitaro_mock.post("/campaigns").respond(200, json=campaign_payload(domain=domain))
+    delete = keitaro_mock.delete(f"/campaigns/{CAMPAIGN_ID}").respond(200, json=campaign_payload())
+    response = await client.post("/api/campaigns", json=BODY)
+    assert response.status_code == 502
+    assert response.json()["context"] == {
+        "campaign_id": CAMPAIGN_ID,
+        "step": "create_campaign",
+        "rolled_back": True,
+    }
+    assert "домен" in response.json()["detail"].lower()
+    assert delete.called
+
+
 async def test_rollback_log_database_failure_is_logged_with_request_id(
     client: httpx.AsyncClient,
     keitaro_mock: KeitaroMock,
@@ -166,6 +184,36 @@ async def test_rollback_log_database_failure_is_logged_with_request_id(
     output = capsys.readouterr().out
     assert any(
         "Не удалось записать откат кампании" in line and request_id in line for line in output.splitlines()
+    )
+
+
+async def test_failed_rollback_and_database_failure_are_logged(
+    client: httpx.AsyncClient,
+    keitaro_mock: KeitaroMock,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    await prepare(keitaro_mock)
+    keitaro_mock.post("/campaigns").respond(200, json=campaign_payload())
+    flows(keitaro_mock, fail=True)
+    keitaro_mock.delete(f"/campaigns/{CAMPAIGN_ID}").respond(500, json={"error": "failed"})
+    write_tx = db.write_tx
+
+    @asynccontextmanager
+    async def fail_log_write() -> AsyncIterator[AsyncSession]:
+        async with write_tx() as session:
+            yield session
+            if any(isinstance(row, OperationLog) and row.kind == "rollback" for row in session.new):
+                raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(db, "write_tx", fail_log_write)
+    request_id = "12345678-1234-1234-1234-123456789012"
+    response = await client.post("/api/campaigns", json=BODY, headers={"X-Request-ID": request_id})
+    assert response.status_code == 502
+    assert response.json()["context"]["rolled_back"] is False
+    assert any(
+        "Не удалось записать откат кампании" in line and request_id in line
+        for line in capsys.readouterr().out.splitlines()
     )
 
 

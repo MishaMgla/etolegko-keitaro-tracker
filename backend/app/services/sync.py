@@ -237,6 +237,12 @@ async def _mark_campaign_deleted(campaign_id: int) -> FetchResult:
         if row is None:
             raise errors.campaign_not_found(campaign_id)
         row.deleted_in_keitaro = True
+        streams = select(Stream.id).where(Stream.campaign_id == campaign_id)
+        pending_ids = await session.scalars(
+            select(StreamPush.id).where(StreamPush.status == "pending", StreamPush.stream_id.in_(streams))
+        )
+        for push_id in pending_ids:
+            await publisher.finish(push_id, "failed", "stream_deleted", session=session)
     notice = Notice(level="warning", code="campaign_deleted", text="Кампания удалена в Keitaro")
     return FetchResult(notices=[notice])
 

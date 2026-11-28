@@ -463,6 +463,27 @@ async def test_put_406_keeps_rejected_offer(keitaro_mock: KeitaroMock, recover_c
     assert recover_calls == []
 
 
+@pytest.mark.parametrize("status", [400, 422])
+async def test_put_rejects_offer_id(keitaro_mock: KeitaroMock, status: int) -> None:
+    await seed_added_offer()
+    mock_get_base(keitaro_mock)
+    mock_put_stream(
+        keitaro_mock, STREAM_ID, httpx.Response(status, json={"error": "offer 18003 does not exist"})
+    )
+    error = await domain_error()
+    assert (error.code, error.context) == ("offer_rejected", {"offer_id": 18003})
+    await assert_closed("failed", "offer_rejected", put_count=1)
+
+
+async def test_put_422_without_offer_id_is_keitaro_error(keitaro_mock: KeitaroMock) -> None:
+    await seed_added_offer()
+    mock_get_base(keitaro_mock)
+    mock_put_stream(keitaro_mock, STREAM_ID, httpx.Response(422, json={"error": "refused"}))
+    error = await domain_error()
+    assert error.code == "keitaro_error"
+    await assert_closed("failed", "keitaro_error", put_count=1)
+
+
 # --- Неоднозначный PUT и прерывания после отправки ---
 
 

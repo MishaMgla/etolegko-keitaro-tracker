@@ -105,6 +105,15 @@ def create_campaign(state: FakeState, data: JsonObject) -> JsonObject:
     if not payload.name.strip():
         raise ApiError(406, "name: must not be empty")
 
+    for field, items in (
+        ("domain_id", state.catalog.domains),
+        ("group_id", state.catalog.groups),
+        ("traffic_source_id", state.catalog.traffic_sources),
+    ):
+        value = getattr(payload, field)
+        if value is not None and _find(items, value) is None:
+            raise ApiError(406, f"{field}: {value} does not exist")
+
     group = _find(state.catalog.groups, payload.group_id)
     campaign_id = state.next_campaign_id()
     now = _now()

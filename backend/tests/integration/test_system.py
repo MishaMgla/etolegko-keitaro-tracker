@@ -296,6 +296,16 @@ async def test_status_hides_secret_in_base_url(settings: Settings) -> None:
     assert result.keitaro_base_url == "http://keitaro.test/***"
 
 
+@pytest.mark.usefixtures("db")
+async def test_status_hides_url_credentials(settings: Settings) -> None:
+    changed = settings.model_copy(
+        update={"keitaro_base_url": "http://user:password@keitaro.test:8080/admin_api/v1"}
+    )
+    with override_settings(changed):
+        result = await system.status()
+    assert result.keitaro_base_url == "http://keitaro.test:8080/admin_api/v1"
+
+
 async def test_status_with_unavailable_database(db: Path) -> None:
     await database.dispose_db()
 
