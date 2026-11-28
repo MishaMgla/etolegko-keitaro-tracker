@@ -58,5 +58,9 @@ async def test_reset_absent_without_e2e(settings: Settings) -> None:
     from app.main import create_app
 
     app = create_app(settings.model_copy(update={"e2e_mode": False}))
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost:8080") as client:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://localhost:8080",
+        headers={"Origin": "http://localhost:8080"},
+    ) as client:
         assert (await client.post("/api/__test__/reset")).status_code == 404
