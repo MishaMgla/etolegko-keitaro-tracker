@@ -28,6 +28,9 @@ services:
   backend:
     build:
       context: ./backend
+      # Скрипт бэкапа лежит в корне репозитория, вне контекста сборки: `COPY --from=scripts`.
+      additional_contexts:
+        scripts: ./scripts
     environment:
       KEITARO_PROFILE: ${KEITARO_PROFILE:-emulator}
       # Явное значение важнее. Если пусто: для fake берётся FAKE_KEITARO_BASE_URL (см. CMD образа),
