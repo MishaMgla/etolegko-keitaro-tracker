@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | review |
+| Статус | in_progress |
 | Волна | 2 |
 | Сложность | L (ревью gpt-6.2-sol) |
 | Требования PRD | ED-9, ED-14, ED-16, ED-10 (исходы без неоднозначности) |
@@ -44,6 +44,14 @@ backend/tests/integration/test_publisher.py
 - [x] 4. PUT (кроме `pin_only`), `put_count += 1`; ошибки по таблице: `KeitaroUnavailable` → `failed`; 401/403 → `failed` `keitaro_auth_failed`; 404 → поток удалён; 406 → `failed` `offer_rejected` с `offer_id`; `may_have_applied` → `mark_ambiguous` + `recovery.recover`.
 - [x] 5. `confirm` (одна `write_tx`: `UPDATE … WHERE status='pending'`, база := снимок, `base_pinned`, `normalize_pending=False`, `last_pushed_at`, событие `push`, `operation_log`); `finish`.
 - [x] 6. Тесты, `verify`.
+
+- [ ] 90. **Доработка по ревью оркестратора (Codex sol):**
+  - **ответ PUT проверяется**: после успешного PUT — `id` потока совпадает, `check_raw` без проблем, `as_set(ответ) == as_set(снимок)`; иначе попытка неоднозначна: `mark_ambiguous` → `recovery.recover` (features.md, таблица исходов) — тесты: 200 со `state="weird"`, 200 со старым списком → recover вызван, база не изменена, события `push` нет;
+  - **GET вернул другой `id`** → `failed`, 502 `keitaro_error`, база и история не меняются — тест;
+  - **406 без распознанного ID** → `failed`, 409 `offer_rejected`, `context.offer_id = null` — тест;
+  - тест GET 500 проверяет точный список вызовов (ровно один GET), неизменность базы и черновика и успешный повторный Push после снятия сбоя;
+  - исправить ошибки mypy в тестах (`**dict[str, object]` в `make_stream`): `make lint` проверяет и тесты;
+  - тест «публикация только изменённых долей» и независимая запись во время задержанного PUT (не только GET).
 
 ## Тесты
 
