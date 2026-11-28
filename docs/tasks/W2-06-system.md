@@ -45,7 +45,7 @@ backend/tests/api/test_system_api.py
 - [x] 1. `record_error`: санитайзер, обрезка до 4 КБ, fingerprint, своя короткая `write_tx`; при ошибке БД — только лог (не бросает).
 - [x] 2. `/health` без БД; `/health/ready` — `SELECT 1` + ревизия Alembic == head (503 иначе), `last_keitaro_call` из `meta`.
 - [x] 3. `status()` — версия, профиль, URL Keitaro, БД, ревизия, последний вызов Keitaro, `errors_24h` по источникам (по `created_at`).
-- [ ] 4. `list_errors` — фильтры на сервере, курсор; `purge_old_errors` (старше 7 дней); фоновая задача раз в час + при старте.
+- [x] 4. `list_errors` — фильтры на сервере, курсор; `purge_old_errors` (старше 7 дней); фоновая задача раз в час + при старте.
 - [ ] 5. Тесты, `verify`.
 
 ## Тесты
@@ -85,3 +85,4 @@ _(пусто)_
 - итерация 1: пункт 1 — `record_error` (санитайзер до обрезки, 4 КБ в байтах; у backend-стека остаётся конец, у frontend — начало; контекст приводится к годному JSON); дальше пункт 2.
 - итерация 1: пункт 2 — `/health/ready` (`system.readiness()`; нет `alembic_version` → `outdated`, база не читается → `unavailable`/`unknown`); дальше пункт 3.
 - итерация 1: пункт 3 — `status()` и `/api/system/status` (`errors_24h` — число записей, а не сумма `count`; при недоступной БД 200 с `db=unavailable` и нулями; версия из `pyproject.toml`); дальше пункт 4.
+- итерация 1: пункт 4 — `list_errors` и `/api/system/errors` (курсор по `id`), `purge_old_errors`, фоновая очистка при старте и раз в час; дальше пункт 5.

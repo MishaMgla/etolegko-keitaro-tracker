@@ -1,16 +1,21 @@
 """Эндпоинты `/health`, `/health/ready` и `/api/system/*`."""
 
+import asyncio
+from datetime import timedelta
+from pathlib import Path
+
 import httpx
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import text
 
 from app import db as database
-from app.api.schemas import LastKeitaroCall, ReadyResponse, SystemStatus
+from app.api.schemas import ErrorsPage, LastKeitaroCall, ReadyResponse, SystemStatus
 from app.config import Settings
 from app.queries import set_meta
 from app.services import system
 from tests.conftest import TEST_API_KEY
-from tests.helpers import ManualClock
+from tests.helpers import ManualClock, api_client, started_app
 from tests.keitaro_mock import KeitaroMock
 
 
@@ -182,10 +187,116 @@ async def test_system_status_with_unavailable_database(client: httpx.AsyncClient
     assert response.json()["db"] == "unavailable"
 
 
+# --- /api/system/errors ---
+
+
+async def _messages(client: httpx.AsyncClient, query: str = "") -> list[str]:
+    response = await client.get(f"/api/system/errors{query}")
+    assert response.status_code == 200
+    return [item.message for item in ErrorsPage.model_validate(response.json()).items]
+
+
+async def test_errors_filters_and_cursor(client: httpx.AsyncClient) -> None:
+    await system.record_error("backend", "error", "first", request_id="mine")
+    await system.record_error("frontend", "error", "second", request_id="mine")
+    await system.record_error("frontend", "error", "third", request_id="other")
+
+    assert await _messages(client) == ["third", "second", "first"]
+    assert await _messages(client, "?source=frontend") == ["third", "second"]
+    assert await _messages(client, "?request_id=mine") == ["second", "first"]
+    assert await _messages(client, "?source=backend&request_id=mine") == ["first"]
+
+    page = (await client.get("/api/system/errors?limit=2")).json()
+    assert [item["message"] for item in page["items"]] == ["third", "second"]
+    assert await _messages(client, f"?limit=2&cursor={page['next_cursor']}") == ["first"]
+
+
+async def test_errors_default_limit_is_50(client: httpx.AsyncClient) -> None:
+    for number in range(51):
+        await system.record_error("backend", "error", str(number))
+
+    page = (await client.get("/api/system/errors")).json()
+
+    assert len(page["items"]) == 50
+    assert page["next_cursor"] is not None
+
+
+@pytest.mark.parametrize("query", ["source=keitaro", "limit=0", "limit=201", "cursor=abc"])
+async def test_errors_invalid_query(client: httpx.AsyncClient, query: str) -> None:
+    response = await client.get(f"/api/system/errors?{query}")
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+
+
+async def test_errors_huge_cursor(client: httpx.AsyncClient) -> None:
+    await system.record_error("backend", "error", "boom")
+
+    assert await _messages(client, f"?cursor={10**30}") == ["boom"]
+
+
+async def test_unhandled_error_is_found_by_request_id(
+    app: FastAPI, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Сквозной путь: код из ответа 500 находит свою запись в журнале."""
+
+    async def crash() -> None:
+        raise RuntimeError(f"сбой с ключом {TEST_API_KEY}")
+
+    monkeypatch.setattr(system, "status", crash)
+    async with api_client(app, raise_app_exceptions=False) as http:
+        failed = await http.get("/api/system/status?token=query-secret")
+    request_id = failed.json()["request_id"]
+
+    response = await client.get(f"/api/system/errors?request_id={request_id}")
+
+    [item] = ErrorsPage.model_validate(response.json()).items
+    assert item.source == "backend"
+    assert item.message == "RuntimeError: сбой с ключом ***"
+    assert item.path == "/api/system/status"
+    assert item.stack is not None
+    assert "RuntimeError" in item.stack
+    assert TEST_API_KEY not in response.text
+    assert "query-secret" not in response.text
+
+
+async def test_old_errors_are_purged_on_startup(
+    unstarted_app: FastAPI, db: Path, clock: ManualClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = clock.now
+    clock.set(now - timedelta(days=8))
+    await system.record_error("backend", "error", "old")
+    clock.set(now)
+    await system.record_error("backend", "error", "fresh")
+    purged = asyncio.Event()
+    purge = system.purge_old_errors
+
+    async def watched_purge() -> int:
+        removed = await purge()
+        purged.set()
+        return removed
+
+    monkeypatch.setattr(system, "purge_old_errors", watched_purge)
+
+    async with started_app(unstarted_app), api_client(unstarted_app) as http:
+        async with asyncio.timeout(5):
+            await purged.wait()
+        assert await _messages(http) == ["fresh"]
+
+
 # --- OBS-6 ---
 
 
-@pytest.mark.parametrize("path", ["/health", "/health/ready", "/api/system/status"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/health",
+        "/health/ready",
+        "/api/system/status",
+        "/api/system/errors",
+        "/api/system/errors?source=backend&request_id=x&cursor=10&limit=1",
+    ],
+)
 async def test_no_keitaro_calls(client: httpx.AsyncClient, keitaro_mock: KeitaroMock, path: str) -> None:
     response = await client.get(path)
 

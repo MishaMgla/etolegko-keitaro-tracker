@@ -1,5 +1,6 @@
 """Журнал ошибок `error_events` и сводка состояния (`app.services.system`)."""
 
+import asyncio
 import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -8,15 +9,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
 from app import db as database
-from app.api.schemas import ErrorCounts, SystemStatus
+from app.api.schemas import ErrorCounts, ErrorEventItem, ErrorsPage, SystemStatus
 from app.config import Settings, override_settings
 from app.logging import configure_logging
 from app.models import ErrorEvent
-from app.services import system
+from app.services import background, system
 from tests.conftest import BACKEND_DIR, MIGRATION, TEST_API_KEY
 from tests.helpers import ManualClock, capture_logs
 
@@ -297,3 +299,256 @@ async def test_status_with_unavailable_database(db: Path) -> None:
     assert result.migration_revision is None
     assert result.last_keitaro_call is None
     assert result.errors_24h == ErrorCounts(backend=0, frontend=0)
+
+
+# --- list_errors ---
+
+
+async def _record(number: int, source: Any = "backend", request_id: str | None = None) -> None:
+    await system.record_error(source, "error", f"error {number}", request_id=request_id)
+
+
+async def _all_pages(source: Any = None, request_id: str | None = None, limit: int = 50) -> list[list[str]]:
+    """Сообщения всех страниц, пройденных по курсору."""
+    pages: list[list[str]] = []
+    cursor: int | None = None
+    # С запасом: зациклившийся курсор не должен подвесить тест.
+    for _ in range(100):
+        page = await system.list_errors(source, request_id, cursor, limit)
+        pages.append([item.message for item in page.items])
+        cursor = page.next_cursor
+        if cursor is None:
+            return pages
+    raise AssertionError("курсор не заканчивается")
+
+
+@pytest.mark.usefixtures("db")
+async def test_list_errors_returns_stored_fields(clock: ManualClock) -> None:
+    await system.record_error(
+        "frontend",
+        "warning",
+        "boom",
+        stack="at a",
+        request_id=REQUEST_ID,
+        path="/campaigns",
+        user_agent="test-agent",
+        context={"a": 1},
+        count=4,
+    )
+
+    page = await system.list_errors(None, None, None, 50)
+
+    [item] = page.items
+    assert item == ErrorEventItem(
+        id=item.id,
+        source="frontend",
+        level="warning",
+        message="boom",
+        stack="at a",
+        count=4,
+        request_id=REQUEST_ID,
+        path="/campaigns",
+        user_agent="test-agent",
+        context={"a": 1},
+        created_at=clock.now,
+    )
+    assert page.next_cursor is None
+
+
+@pytest.mark.usefixtures("db")
+async def test_list_errors_empty() -> None:
+    assert await system.list_errors(None, None, None, 50) == ErrorsPage(items=[], next_cursor=None)
+
+
+@pytest.mark.usefixtures("db")
+async def test_list_errors_by_request_id_finds_exactly_its_rows() -> None:
+    for number in range(30):
+        # Свои записи разбросаны среди чужих, в том числе с похожим ID и без ID.
+        request_id = [REQUEST_ID, REQUEST_ID[:-1], f"{REQUEST_ID}0", None, "other"][number % 5]
+        await _record(number, "backend" if number % 2 else "frontend", request_id)
+
+    page = await system.list_errors(None, REQUEST_ID, None, 50)
+
+    assert [item.message for item in page.items] == [f"error {n}" for n in (25, 20, 15, 10, 5, 0)]
+    assert {item.request_id for item in page.items} == {REQUEST_ID}
+    assert page.next_cursor is None
+    assert (await system.list_errors(None, "missing", None, 50)).items == []
+
+
+@pytest.mark.parametrize("limit", [1, 3, 5, 24, 25, 26])
+@pytest.mark.usefixtures("db")
+async def test_list_errors_cursor_returns_everything(limit: int) -> None:
+    for number in range(25):
+        await _record(number)
+
+    pages = await _all_pages(limit=limit)
+
+    expected = [f"error {number}" for number in reversed(range(25))]
+    assert [message for page in pages for message in page] == expected
+    # Пустой последней страницы нет, даже когда записей кратно `limit`.
+    assert [len(page) for page in pages] == [len(expected[i : i + limit]) for i in range(0, 25, limit)]
+
+
+@pytest.mark.usefixtures("db")
+async def test_list_errors_filters_combine_with_cursor() -> None:
+    for number in range(24):
+        await _record(number, "backend" if number % 2 else "frontend", "mine" if number % 3 == 0 else None)
+
+    by_source = await _all_pages(source="frontend", limit=5)
+    both = await _all_pages(source="frontend", request_id="mine", limit=2)
+
+    assert sum(by_source, []) == [f"error {n}" for n in reversed(range(0, 24, 2))]
+    assert both == [["error 18", "error 12"], ["error 6", "error 0"]]
+
+
+@pytest.mark.usefixtures("db")
+async def test_list_errors_cursor_is_stable_when_new_rows_appear() -> None:
+    for number in range(4):
+        await _record(number)
+    first = await system.list_errors(None, None, None, 2)
+    await _record(4)
+
+    second = await system.list_errors(None, None, first.next_cursor, 2)
+
+    assert [item.message for item in second.items] == ["error 1", "error 0"]
+
+
+@pytest.mark.parametrize(("cursor", "found"), [(10**30, 1), (0, 0), (-(10**30), 0)])
+@pytest.mark.usefixtures("db")
+async def test_list_errors_accepts_any_cursor(cursor: int, found: int) -> None:
+    await _record(0)
+
+    page = await system.list_errors(None, None, cursor, 50)
+
+    assert len(page.items) == found
+
+
+# --- Хранение ---
+
+
+async def _record_aged(clock: ManualClock, *ages: timedelta) -> None:
+    """По записи на каждый возраст; сообщение — сам возраст."""
+    now = clock.now
+    for age in ages:
+        clock.set(now - age)
+        await system.record_error("backend", "error", str(age))
+    clock.set(now)
+
+
+async def _messages() -> list[str]:
+    return [row.message for row in await _rows()]
+
+
+@pytest.mark.usefixtures("db")
+async def test_purge_old_errors(clock: ManualClock) -> None:
+    week = timedelta(days=7)
+    second = timedelta(seconds=1)
+    kept = [week, week - second, timedelta(0)]
+    await _record_aged(clock, timedelta(days=30), week + second, *kept)
+
+    assert await system.purge_old_errors() == 2
+
+    assert await _messages() == [str(age) for age in kept]
+    assert await system.purge_old_errors() == 0
+
+
+async def _next_removal(passes: "asyncio.Queue[int]") -> int:
+    """Дождаться прохода очистки, который что-то удалил; вернуть число удалённых записей."""
+    async with asyncio.timeout(5):
+        while not (removed := await passes.get()):
+            pass
+    return removed
+
+
+@pytest.mark.usefixtures("db")
+async def test_retention_task_purges_at_start_and_periodically(
+    clock: ManualClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    passes: asyncio.Queue[int] = asyncio.Queue()
+    purge = system.purge_old_errors
+
+    async def watched_purge() -> int:
+        removed = await purge()
+        passes.put_nowait(removed)
+        return removed
+
+    monkeypatch.setattr(system, "purge_old_errors", watched_purge)
+    monkeypatch.setattr(system, "RETENTION_INTERVAL_SECONDS", 0.01)
+    await _record_aged(clock, timedelta(days=8), timedelta(days=6))
+    app = FastAPI()
+
+    system.start_retention_task(app)
+    try:
+        assert await _next_removal(passes) == 1
+        assert await _messages() == ["6 days, 0:00:00"]
+        # Оставшаяся запись устаревает — её удаляет следующий проход.
+        clock.advance(2 * DAY)
+        assert await _next_removal(passes) == 1
+        assert await _messages() == []
+    finally:
+        await background.cancel_all(app)
+
+
+async def test_retention_task_waits_an_hour_between_passes(monkeypatch: pytest.MonkeyPatch) -> None:
+    pauses: list[float] = []
+    finished = asyncio.Event()
+
+    async def purge() -> int:
+        return 0
+
+    async def sleep(seconds: float) -> None:
+        pauses.append(seconds)
+        finished.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(system, "purge_old_errors", purge)
+    monkeypatch.setattr(system.asyncio, "sleep", sleep)
+    app = FastAPI()
+
+    system.start_retention_task(app)
+    try:
+        async with asyncio.timeout(5):
+            await finished.wait()
+    finally:
+        await background.cancel_all(app)
+
+    assert pauses == [3600]
+
+
+async def test_retention_task_survives_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts = 0
+    recovered = asyncio.Event()
+
+    async def purge() -> int:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise OperationalError("DELETE", {}, Exception("database is locked"))
+        recovered.set()
+        return 1
+
+    monkeypatch.setattr(system, "purge_old_errors", purge)
+    monkeypatch.setattr(system, "RETENTION_INTERVAL_SECONDS", 0.01)
+    app = FastAPI()
+
+    with capture_logs() as events:
+        system.start_retention_task(app)
+        try:
+            async with asyncio.timeout(5):
+                await recovered.wait()
+        finally:
+            await background.cancel_all(app)
+
+    [failure] = [item for item in events if item["event"] == "error_events_purge_failed"]
+    assert "database is locked" in failure["exception"]
+    assert any(item["event"] == "error_events_purged" for item in events)
+
+
+async def test_retention_task_is_cancelled_with_app(db: Path) -> None:
+    app = FastAPI()
+
+    system.start_retention_task(app)
+    [task] = app.state.background_tasks
+    await background.cancel_all(app)
+
+    assert task.cancelled()

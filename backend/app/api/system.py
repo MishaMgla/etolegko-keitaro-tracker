@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import Query
 
-from app.api.deps import api_router, error_responses, stub
+from app.api.deps import api_router, error_responses
 from app.api.schemas import ErrorSource, ErrorsPage, SystemStatus
 from app.services import system
 
@@ -18,7 +18,6 @@ async def system_status() -> SystemStatus:
 
 
 @router.get("/api/system/errors", response_model=ErrorsPage, responses=error_responses(422))
-@stub
 async def list_errors(
     source: ErrorSource | None = None,
     request_id: str | None = None,
@@ -26,4 +25,4 @@ async def list_errors(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> ErrorsPage:
     """Журнал ошибок бэкенда и фронта, новые сначала."""
-    raise NotImplementedError
+    return await system.list_errors(source, request_id, cursor, limit)

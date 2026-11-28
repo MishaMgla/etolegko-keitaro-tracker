@@ -1,5 +1,6 @@
 """Состояние системы и журнал ошибок (`docs/implementation/07-observability.md`)."""
 
+import asyncio
 import contextlib
 import hashlib
 import json
@@ -9,17 +10,18 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import cache
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from alembic.script import ScriptDirectory
 from fastapi import FastAPI
-from sqlalchemy import func, select, text
+from sqlalchemy import CursorResult, delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import clock, db
 from app.api.schemas import (
     DatabaseStatus,
     ErrorCounts,
+    ErrorEventItem,
     ErrorSource,
     ErrorsPage,
     LastKeitaroCall,
@@ -30,12 +32,18 @@ from app.config import get_settings
 from app.logging import get_logger, sanitize
 from app.models import ErrorEvent
 from app.queries import get_meta
+from app.services import background
 
 # Предел длины текстовых полей журнала — в байтах UTF-8 (ограничения `ck_error_events_*`).
 MAX_TEXT_BYTES = 4 * 1024
 # Каталог бэкенда (в образе — /app): рядом с пакетом `app` лежат миграции.
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
 _ERROR_COUNTS_WINDOW = timedelta(hours=24)
+# Сколько хранятся записи журнала и как часто удаляются устаревшие.
+ERRORS_RETENTION = timedelta(days=7)
+RETENTION_INTERVAL_SECONDS = 3600.0
+# Наибольшее целое SQLite: курсор больше него драйвер не примет.
+_MAX_ID = 2**63 - 1
 
 MigrationsStatus = Literal["head", "outdated", "unknown"]
 
@@ -256,12 +264,49 @@ async def status() -> SystemStatus:
 async def list_errors(
     source: ErrorSource | None, request_id: str | None, cursor: int | None, limit: int
 ) -> ErrorsPage:
-    raise NotImplementedError
+    """Страница журнала, новые записи сначала.
+
+    `cursor` — `next_cursor` предыдущей страницы: в выдачу попадают записи старше него. `next_cursor` равен
+    None, если дальше записей нет.
+    """
+    # Лишняя строка показывает, есть ли следующая страница.
+    statement = select(ErrorEvent).order_by(ErrorEvent.id.desc()).limit(limit + 1)
+    if source is not None:
+        statement = statement.where(ErrorEvent.source == source)
+    if request_id is not None:
+        statement = statement.where(ErrorEvent.request_id == request_id)
+    if cursor is not None:
+        statement = statement.where(ErrorEvent.id < max(min(cursor, _MAX_ID), 0))
+    async with db.read_session() as session:
+        rows = list(await session.scalars(statement))
+    page = rows[:limit]
+    return ErrorsPage(
+        items=[ErrorEventItem.model_validate(row, from_attributes=True) for row in page],
+        next_cursor=page[-1].id if len(rows) > limit else None,
+    )
+
+
+# --- Хранение ---
 
 
 async def purge_old_errors() -> int:
     """Удалить устаревшие записи; возвращает их число."""
-    raise NotImplementedError
+    statement = delete(ErrorEvent).where(ErrorEvent.created_at < clock.now() - ERRORS_RETENTION)
+    async with db.write_tx() as session:
+        result = cast("CursorResult[Any]", await session.execute(statement))
+    return result.rowcount
+
+
+async def _purge_periodically() -> None:
+    """Очистка сразу и затем раз в `RETENTION_INTERVAL_SECONDS`; неудачная попытка не останавливает цикл."""
+    while True:
+        try:
+            removed = await purge_old_errors()
+            if removed:
+                _logger.info("error_events_purged", removed=removed)
+        except Exception:
+            _logger.error("error_events_purge_failed", exc_info=True)
+        await asyncio.sleep(RETENTION_INTERVAL_SECONDS)
 
 
 def start_retention_task(app: FastAPI) -> None:
@@ -270,3 +315,4 @@ def start_retention_task(app: FastAPI) -> None:
     Запущенную задачу сразу регистрирует через `services.background.register` — приложение отменит её
     при остановке.
     """
+    background.register(app, asyncio.create_task(_purge_periodically(), name="error-events-retention"))
