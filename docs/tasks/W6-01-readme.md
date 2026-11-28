@@ -18,6 +18,8 @@ README — первое, что увидит проверяющий. ТЗ пря
 - `docs/plan/open-questions.md` (принятые решения)
 - `docs/implementation/00-conventions.md` (команды и переменные)
 
+**Замечание приёмки волны 3:** `make setup` не скачивает браузер Playwright — в README перед `make e2e` нужен шаг `cd e2e && npx playwright install chromium`.
+
 ## Цель
 
 README отвечает на все вопросы проверяющего без чтения `docs/`.
