@@ -1,13 +1,104 @@
 """Каталог: кэш офферов в БД и справочники Keitaro в памяти процесса."""
 
-from fastapi import FastAPI
+import asyncio
+from dataclasses import dataclass, field
+from datetime import datetime
 
+from fastapi import FastAPI
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.sqlite import insert
+
+from app import clock, db, errors
 from app.api.schemas import CatalogResponse, OfferItem, OffersStatus
+from app.keitaro import provider
+from app.keitaro.client import KeitaroClient
+from app.keitaro.errors import KeitaroError
+from app.keitaro.schemas import KOffer
+from app.models import Offer
+from app.queries import get_meta, set_meta
+
+_SYNCED_AT_KEY = "offers_synced_at"
+
+
+@dataclass
+class _Memory:
+    """Состояние каталога в памяти. Привязано к клиенту Keitaro: с новым клиентом начинается заново."""
+
+    client: KeitaroClient
+    # Обновления идут по одному: ответ, запрошенный раньше, не должен перезаписать более свежий.
+    offers_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # Текст ошибки последнего обновления офферов; удачное обновление его снимает.
+    last_error: str | None = None
+
+
+_memory: _Memory | None = None
+
+
+def _current_memory() -> _Memory:
+    global _memory
+    client = provider.get_client()
+    if _memory is None or _memory.client is not client:
+        _memory = _Memory(client)
+    return _memory
+
+
+def _domain_error(error: KeitaroError) -> errors.DomainError:
+    factories = {
+        "keitaro_unavailable": errors.keitaro_unavailable,
+        "keitaro_auth_failed": errors.keitaro_auth_failed,
+    }
+    factory = factories.get(error.code, errors.keitaro_error)
+    return factory(keitaro_status=error.status, keitaro_message=error.message)
 
 
 async def refresh_offers() -> OffersStatus:
     """Перечитать офферы из Keitaro; при ошибке кэш сохраняется."""
-    raise NotImplementedError
+    memory = _current_memory()
+    async with memory.offers_lock:
+        return await _refresh_locked(memory)
+
+
+async def _refresh_locked(memory: _Memory) -> OffersStatus:
+    # HTTP — до транзакции: писатель БД не занят, пока отвечает Keitaro, а при ошибке писать нечего.
+    try:
+        offers = await memory.client.list_offers()
+    except KeitaroError as error:
+        failure = _domain_error(error)
+        memory.last_error = f"{failure.detail}: {error.message}"
+        raise failure from error
+    count, synced_at = await _replace_cache(offers)
+    memory.last_error = None
+    return OffersStatus(count=count, synced_at=synced_at, last_error=None)
+
+
+async def _replace_cache(offers: list[KOffer]) -> tuple[int, datetime]:
+    """Заменить кэш ответом Keitaro одной транзакцией; вернуть число офферов и время синхронизации."""
+    async with db.write_tx() as s:
+        synced_at = clock.now()
+        rows = {
+            offer.id: {
+                "id": offer.id,
+                "name": offer.name,
+                "name_lc": offer.name.lower(),
+                "countries": offer.countries,
+                "state": offer.state,
+                "synced_at": synced_at,
+            }
+            for offer in offers
+        }
+        if rows:
+            statement = insert(Offer)
+            updated = {
+                column: statement.excluded[column]
+                for column in ("name", "name_lc", "countries", "state", "synced_at")
+            }
+            await s.execute(
+                statement.on_conflict_do_update(index_elements=[Offer.id], set_=updated),
+                list(rows.values()),
+            )
+        await s.execute(delete(Offer).where(Offer.id.not_in(list(rows))))
+        await set_meta(s, _SYNCED_AT_KEY, synced_at.isoformat())
+    return len(rows), synced_at
 
 
 async def ensure_offers_fresh() -> None:
@@ -29,7 +120,16 @@ async def search_offers(q: str, limit: int, exclude_stream_id: int | None) -> li
 
 
 async def offers_status() -> OffersStatus:
-    raise NotImplementedError
+    count, synced_at = await _cache_state()
+    return OffersStatus(count=count, synced_at=synced_at, last_error=_current_memory().last_error)
+
+
+async def _cache_state() -> tuple[int, datetime | None]:
+    """Число офферов в кэше и время последней удачной синхронизации (одним снимком базы)."""
+    async with db.read_session() as s:
+        count = await s.scalar(select(func.count()).select_from(Offer)) or 0
+        stored = await get_meta(s, _SYNCED_AT_KEY)
+    return count, None if stored is None else datetime.fromisoformat(stored)
 
 
 async def catalog_with_defaults() -> CatalogResponse:
@@ -39,4 +139,5 @@ async def catalog_with_defaults() -> CatalogResponse:
 
 def clear_cache() -> None:
     """Сбросить кэши в памяти процесса."""
-    raise NotImplementedError
+    global _memory
+    _memory = None

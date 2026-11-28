@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 2 |
 | Сложность | M |
 | Требования PRD | CAT-1, CAT-2, CAT-3, OBS-6 (автокомплит без Keitaro) |
@@ -41,7 +41,7 @@ backend/tests/api/test_catalog_api.py
 
 ## План
 
-- [ ] 1. `refresh_offers`: HTTP вне транзакции → одна `write_tx`: upsert + удаление отсутствующих + `meta.offers_synced_at`; ошибка HTTP → кэш не тронут, 502.
+- [x] 1. `refresh_offers`: HTTP вне транзакции → одна `write_tx`: upsert + удаление отсутствующих + `meta.offers_synced_at`; ошибка HTTP → кэш не тронут, 502.
 - [ ] 2. `ensure_offers_fresh` по TTL, `warmup_in_background` (задача в фоне при старте, ошибки только в лог).
 - [ ] 3. `search_offers` — SQL: точный ID → префикс `name_lc` → подстрока → код страны (`json_each`); внутри — по ID; исключение `stream_offers` потока до `LIMIT`.
 - [ ] 4. `catalog_with_defaults`: справочники из Keitaro с кэшем в памяти на TTL; выбор по умолчанию (единственный / `FORTESTS` / пусто).
@@ -81,4 +81,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+- итерация 1: пункт 1 — `refresh_offers`, `offers_status`, `clear_cache`, тесты обновления кэша; дальше пункт 2.
