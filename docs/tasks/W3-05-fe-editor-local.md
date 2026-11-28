@@ -62,7 +62,7 @@ frontend/src/features/editor/StreamCard.test.tsx
 
 ```bash verify
 (cd frontend && npx vitest run src/features/editor)
-(cd frontend && npx tsc --noEmit && npx eslint src/features/editor)
+(cd frontend && npx tsc --noEmit && npx eslint src/features/editor && npx prettier --check src)
 ```
 
 ## Критерии приёмки

@@ -156,11 +156,27 @@ const CELL_CLASS = 'grid min-w-0 gap-2';
  * `GeoMultiSelect` и `OfferCombobox` не передают `aria-describedby` своей кнопке,
  * поэтому текст ошибки связываем с группой вокруг них.
  */
-function DescribedGroup({ label, children, fieldRef }: { label: string; children: ReactNode; fieldRef: (node: { focus: () => void } | null) => void }) {
+function DescribedGroup({
+  label,
+  children,
+  fieldRef,
+}: {
+  label: string;
+  children: ReactNode;
+  fieldRef: (node: { focus: () => void } | null) => void;
+}) {
   const { error, formMessageId } = useFormField();
   return (
     <div
-      ref={(node) => fieldRef(node ? { focus: () => node.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')?.focus() } : null)}
+      ref={(node) =>
+        fieldRef(
+          node
+            ? {
+                focus: () => node.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')?.focus(),
+              }
+            : null,
+        )
+      }
       role="group"
       aria-label={label}
       aria-describedby={error ? formMessageId : undefined}
@@ -244,11 +260,16 @@ export function CreateCampaignPage() {
   useEffect(() => {
     if (focusField) {
       const labels: Record<keyof FormInput, string> = {
-        name: 'Имя', geo: 'Гео', offer: 'Оффер', domain_id: 'Домен',
-        group_id: 'Группа', traffic_source_id: 'Источник трафика',
+        name: 'Имя',
+        geo: 'Гео',
+        offer: 'Оффер',
+        domain_id: 'Домен',
+        group_id: 'Группа',
+        traffic_source_id: 'Источник трафика',
       };
-      const label = Array.from(formElement.current?.querySelectorAll('label') ?? [])
-        .find((item) => item.textContent === labels[focusField.field]);
+      const label = Array.from(formElement.current?.querySelectorAll('label') ?? []).find(
+        (item) => item.textContent === labels[focusField.field],
+      );
       if (label?.htmlFor) document.getElementById(label.htmlFor)?.focus();
     }
   }, [focusField]);
@@ -293,8 +314,9 @@ export function CreateCampaignPage() {
     for (const [field, messages] of fields) {
       form.setError(field, { type: 'server', message: messages.join('; ') });
     }
-    const first = (['name', 'geo', 'offer', 'domain_id', 'group_id', 'traffic_source_id'] as const)
-      .find((field) => fields.has(field));
+    const first = (['name', 'geo', 'offer', 'domain_id', 'group_id', 'traffic_source_id'] as const).find(
+      (field) => fields.has(field),
+    );
     if (first) setFocusField({ field: first });
     if (CATALOG_FIELDS.some(({ name }) => fields.has(name))) {
       setAdvancedOpen(true);
