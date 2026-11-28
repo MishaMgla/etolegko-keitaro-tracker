@@ -48,6 +48,13 @@ backend/tests/api/test_creator_api.py
 - [x] 4. Flow 1, Flow 2 (payload'ы из `payloads.md`), `write_tx`: `apply_remote_streams(..., created_via_wrapper=True)`, `geo`, `operation_log`, `metrics.inc_create("ok")`.
 - [x] 5. Сбой шагов 2–4 → `delete_campaign`; удаление локальных строк кампании, если появились; `operation_log` (`rollback`), метрика; 502 с `context`.
 - [x] 6. Роутер, тесты, `verify`.
+- [ ] 90. **Доработка по ревью оркестратора (Codex sol).** После получения ID кампании любой неуспех заканчивается попыткой отката:
+  - таймаут `holding_wait` (`LockBusy`) → тот же откат, 502 с `context {campaign_id, step: "create_flow_1", rolled_back}` и понятным `detail` («кампания занята синхронизацией») — не 500;
+  - отмена задачи (`asyncio.CancelledError`) на любом шаге после получения ID → откат (защищён `asyncio.shield`) и запись `operation_log`, затем `CancelledError` пробрасывается дальше;
+  - удаление локальных строк и запись `operation_log(rollback)` — **разные** транзакции: сбой журнала не отменяет очистку и виден в логе;
+  - причина сохраняется: если упал вызов Keitaro — ошибка по `error.code` (`keitaro_unavailable` / `keitaro_auth_failed` / `keitaro_error`) с `keitaro_status`, `keitaro_message` и контекстом отката (как уже сделано для `create_campaign`);
+  - ответ Flow 2 проверяется: `check_raw` без проблем и `snapshot.as_set` равен `{(offer_id, "active", 100)}`, иначе откат со `step="create_flow_2"`;
+  - тесты на каждый пункт выше; ошибки Flow 1/2 в тестах отката — настоящие ответы Keitaro (401/500/таймаут), а не `RuntimeError`; в тесте успеха проверяются обе сохранённые строки потоков, привязка 100/100, одна запись `create` в `operation_log` и отсутствие события `external_change`; выбор справочников по умолчанию проверен по телу итогового POST.
 
 ## Тесты
 
