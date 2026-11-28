@@ -134,3 +134,31 @@ async def test_recover_unavailable_get_keeps_pending(keitaro_mock: KeitaroMock) 
     async with db.read_session() as s:
         record = await s.get_one(StreamPush, push_id)
         assert record.status == "pending" and record.outcome_unknown and record.ambiguous_at is not None
+
+
+async def test_ambiguous_resend_restarts_settle(keitaro_mock: KeitaroMock, clock: ManualClock) -> None:
+    from app.models import StreamPush
+    from app.services import recovery
+
+    async with db.write_tx() as s:
+        await factories.make_stream(s)
+        await factories.make_binding(s, 5000, 18001, share=50, base_share=100)
+        await factories.make_binding(s, 5000, 18002, share=50, base_status="none")
+        push = await factories.make_pending_push(s, 5000, ambiguous_at=clock.now)
+        push_id = push.id
+    mock_get_stream(keitaro_mock, stream_payload(offers=[(18001, "active", 100)]))
+    keitaro_mock.put("/streams/5000").mock(side_effect=httpx.ReadTimeout("timeout"))
+
+    clock.advance(31)
+    with pytest.raises(DomainError) as caught:
+        await recovery.recover(push_id)
+    assert caught.value.code == "push_outcome_unknown"
+    async with db.read_session() as s:
+        record = await s.get_one(StreamPush, push_id)
+        assert record.status == "pending" and record.put_count == 1
+        assert record.ambiguous_at == clock.now
+    with pytest.raises(DomainError) as caught:
+        await recovery.recover(push_id)
+    assert caught.value.code == "push_settling"
+    assert caught.value.context == {"retry_after_seconds": 30}
+    assert len([request for request in keitaro_mock.requests if request.method == "PUT"]) == 1
