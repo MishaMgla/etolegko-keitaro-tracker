@@ -201,6 +201,12 @@ async def _handle_validation_error(request: Request, error: Exception) -> JSONRe
     return _error_response(validation_error(fields), request.state.request_id)
 
 
+async def _handle_overflow(request: Request, error: Exception) -> JSONResponse:
+    """Число вне диапазона INTEGER SQLite (64 бита) — это ошибка входа, а не 500."""
+    field = FieldError(field="", message="Число вне допустимого диапазона")
+    return _error_response(validation_error([field]), request.state.request_id)
+
+
 async def _handle_http_error(request: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, HTTPException)  # noqa: S101
     code, detail = _HTTP_ERRORS.get(error.status_code, _OTHER_HTTP_ERROR)
@@ -218,3 +224,4 @@ def install(app: FastAPI, settings: Settings) -> None:
     app.add_exception_handler(DomainError, _handle_domain_error)
     app.add_exception_handler(RequestValidationError, _handle_validation_error)
     app.add_exception_handler(HTTPException, _handle_http_error)
+    app.add_exception_handler(OverflowError, _handle_overflow)
