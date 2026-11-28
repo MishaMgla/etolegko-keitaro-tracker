@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | review |
+| Статус | in_progress |
 | Волна | 2 |
 | Сложность | L (ревью gpt-6.2-sol) |
 | Требования PRD | ED-1, ED-3, ED-4, ED-15, ED-16 (обнаружение) |
@@ -45,6 +45,12 @@ backend/tests/integration/test_sync_list.py
 - [x] 3. `open_campaign`: нет локально или `synced=False` → `fetch`; иначе ничего.
 - [x] 4. `list_campaigns`: `auto` — Keitaro только если `campaigns_listed_at` старше TTL; `force` — всегда; пропавшие → `deleted_in_keitaro`; ошибка Keitaro → кэш + `stale=True`.
 - [x] 5. Тесты, `verify`.
+
+- [ ] 90. **Доработка по ревью оркестратора (Codex sol):**
+  - контракт уже исправлен оркестратором: `KStream.offers` — `list[Any]`, `parse_remote` отдаёт проблему `invalid_shape` для битых строк, первый импорт потока не пишет `external_change` (features.md, шаг 6) — привести код и тесты к этому;
+  - **гонка обновления списка:** время начала запроса фиксируется до HTTP; в `write_tx` результат применяется, только если `meta.campaigns_listed_at` не новее этого времени (иначе ответ отбрасывается целиком, notice не нужен) — тест: два `force` завершаются в обратном порядке → итог = более свежий ответ, `deleted_in_keitaro` не откатывается;
+  - **битая привязка в одном потоке:** `list_streams` возвращает `offers: [null]` в потоке A и корректное изменение в потоке B → A помечен `invalid_remote_state`, его оба слоя не тронуты, B слит; Fetch не падает;
+  - тест ошибок Fetch проверяет, что не изменились `synced`, `fetched_at`, метаданные потоков и история.
 
 ## Тесты
 
