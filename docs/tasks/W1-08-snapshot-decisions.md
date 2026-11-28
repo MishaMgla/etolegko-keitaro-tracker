@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | review |
+| Статус | in_progress |
 | Волна | 1 |
 | Сложность | M |
 | Требования PRD | ED-9, ED-10, ED-14, ED-16 |
@@ -45,6 +45,13 @@ backend/tests/unit/test_push_decision.py
 - [x] 3. `as_set` — множество `(offer_id, state, share)`.
 - [x] 4. `check_raw` (по сырому ответу: дубли, неизвестный state, не landings), `decide_before_put`, `decide_recovery` с правилом settle.
 - [x] 5. Тесты, `verify`.
+
+- [ ] 6. **Доработка по ревью оркестратора (Codex sol):**
+  - `check_raw` проверяет форму каждой строки сырого ответа: `offer_id` — int, `state` — str, `share` — int в 0..100; нарушение → проблема `invalid_shape` (без исключений `KeyError`/`TypeError`); тесты: строка без `share`, `offer_id: []`, `share: "50"`, `share: 101`;
+  - `build`: строка `disabled` попадает в снимок со **своими базовыми** `state`/`share` (как пришло из Keitaro), а не с долей черновика; тест: `disabled` с `base_share=40`, `share=10` → в снимке `disabled/40`;
+  - тест `pin_only`: «Pin A100 + Add B0» → `pin_only=False` (изменение членства с нулевой долей — не только pin);
+  - тест settle с нестандартным значением (`settle_seconds=7`): граница считается от аргумента, а не от константы;
+  - код ошибки дублей в `validate` — `stream_has_duplicates` (как в техплане T4.1), тесты обновить.
 
 ## Тесты
 
