@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -31,6 +32,13 @@ async def client(
 
 
 async def test_timeout_waits_before_resending_snapshot(keitaro_mock: KeitaroMock, clock: ManualClock) -> None:
+    import json
+
+    from sqlalchemy import select
+
+    from app.models import StreamEvent, StreamPush
+    from app.services import recovery
+
     async with db.write_tx() as s:
         await factories.make_stream(s)
         await factories.make_binding(s, 5000, 18001, share=50, base_share=100)
@@ -42,9 +50,19 @@ async def test_timeout_waits_before_resending_snapshot(keitaro_mock: KeitaroMock
     with pytest.raises(DomainError) as caught:
         await publisher.push(5000, False)
     assert caught.value.code == "push_settling"
+    with pytest.raises(DomainError) as caught:
+        await recovery.recheck(5000)
+    assert caught.value.code == "push_settling"
     clock.advance(31)
     route.mock(side_effect=None, return_value=httpx.Response(200, json=stream_payload(offers=target)))
-    assert (await publisher.push(5000, False)).status == "recovered"
+    assert (await recovery.recheck(5000)).status == "recovered"
+    puts = [request for request in keitaro_mock.requests if request.method == "PUT"]
+    assert len(puts) == 2
+    assert json.loads(puts[0].content) == json.loads(puts[1].content)
+    async with db.read_session() as s:
+        record = (await s.scalars(select(StreamPush))).one()
+        assert record.status == "confirmed" and record.put_count == 2
+        assert len(list(await s.scalars(select(StreamEvent).where(StreamEvent.kind == "push")))) == 1
 
 
 @pytest.mark.parametrize(
@@ -68,7 +86,7 @@ async def test_timeout_waits_before_resending_snapshot(keitaro_mock: KeitaroMock
     ],
 )
 async def test_recover_rejects_deleted_invalid_or_changed_remote(
-    keitaro_mock: KeitaroMock, remote: dict | None, error: str, status: str, flag: str | None
+    keitaro_mock: KeitaroMock, remote: dict[str, Any] | None, error: str, status: str, flag: str | None
 ) -> None:
     from sqlalchemy import select
 
