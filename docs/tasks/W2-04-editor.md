@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | review |
+| Статус | in_progress |
 | Волна | 2 |
 | Сложность | L |
 | Требования PRD | ED-5, ED-6, ED-7, ED-8, ED-11, ED-17, SH-2 |
@@ -45,6 +45,12 @@ backend/tests/integration/test_editor_history.py
 - [x] 3. Пересчёт через `shares.recompute` для Add/Remove/Bring back/Normalize; notices из результата.
 - [x] 4. События `stream_events` (`scope="draft"`, доли до/после только при изменении) в той же транзакции; `list_events` с курсором.
 - [x] 5. Тесты, `verify`.
+
+- [ ] 90. **Доработка по ревью оркестратора (Codex sol):**
+  - **возврат к базе** (features.md, «Возврат к базе»): после любого действия, если отличий по членству и pin нет и `normalize_pending` снят, `share := base_share` — тест: белый `60/40` → Add C → Remove C → `60/40`, поток белый, `changes_count=0`;
+  - приоритет ошибок Add: уже привязанный (активный или архивный) → `offer_already_bound` **раньше** проверки каталога — тест: привязанный оффер исчез из каталога → повторный Add → 409 `offer_already_bound`;
+  - тест сбоя Cancel с неопубликованной строкой: Add + Pin → сбой при Cancel (инъекция) → строка `none` и pin на месте, событий нет;
+  - числа вне диапазона SQLite обрабатывает общий слой (OverflowError → 422), отдельной логики не нужно.
 
 ## Тесты
 
