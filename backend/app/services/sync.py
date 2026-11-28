@@ -27,7 +27,7 @@ from app.queries import (
     offers_by_ids,
     set_meta,
 )
-from app.services import shares
+from app.services import publisher, recovery, shares
 from app.services.merge import BindingState, RawStream, RemoteOffer, merge, parse_remote
 from app.services.notices import Notice
 
@@ -64,6 +64,7 @@ async def fetch(campaign_id: int) -> FetchResult:
             campaign: KCampaign | Campaign = (
                 local if local is not None else await client.get_campaign(campaign_id)
             )
+            read_started_at = clock.now()
             remote_streams = await client.list_streams(campaign_id)
         except KeitaroNotFound:
             if local is None:
@@ -74,8 +75,19 @@ async def fetch(campaign_id: int) -> FetchResult:
         # Транзакция открывается после HTTP: черновик читается внутри неё, вместе со всеми правками.
         async with write_tx() as session:
             applied = await apply_remote_streams(
-                session, campaign, [stream.to_raw() for stream in remote_streams]
+                session,
+                campaign,
+                [stream.to_raw() for stream in remote_streams],
+                read_started_at=read_started_at,
             )
+        for push_id in applied.resend_push_ids:
+            result = await recovery.resend(push_id)
+            try:
+                remote = await client.get_stream(result.stream_id)
+            except KeitaroError as error:
+                raise _keitaro_failure(error, campaign_id) from error
+            async with write_tx() as session:
+                applied.notices.extend(await _apply_stream(session, campaign_id, remote.to_raw()))
         return FetchResult(notices=applied.notices)
 
 
@@ -85,6 +97,7 @@ async def apply_remote_streams(
     raw_streams: list[RawStream],
     *,
     created_via_wrapper: bool = False,
+    read_started_at: datetime | None = None,
 ) -> ApplyResult:
     """Применить потоки кампании внутри переданной транзакции, без HTTP (Fetch и создаватор).
 
@@ -103,16 +116,17 @@ async def apply_remote_streams(
     row.fetched_at = clock.now()
 
     notices: list[Notice] = []
+    resend_push_ids: list[int] = []
     local_streams = await load_streams(session, row.id)
     for raw in raw_streams:
-        notices += await _apply_stream(session, row.id, raw)
+        notices += await _apply_stream(session, row.id, raw, read_started_at, resend_push_ids)
 
     received = {raw.stream_id for raw in raw_streams}
     for stream in local_streams:
         if stream.id not in received:
-            notices += await _mark_stream_missing(session, stream)
+            notices += await _mark_stream_missing(session, stream, read_started_at)
 
-    return ApplyResult(notices=notices, resend_push_ids=[])
+    return ApplyResult(notices=notices, resend_push_ids=resend_push_ids)
 
 
 async def open_campaign(campaign_id: int) -> None:
@@ -241,7 +255,13 @@ async def _upsert_campaign(session: AsyncSession, remote: KCampaign) -> Campaign
 # --- Потоки ---
 
 
-async def _apply_stream(session: AsyncSession, campaign_id: int, raw: RawStream) -> list[Notice]:
+async def _apply_stream(
+    session: AsyncSession,
+    campaign_id: int,
+    raw: RawStream,
+    read_started_at: datetime | None = None,
+    resend_push_ids: list[int] | None = None,
+) -> list[Notice]:
     """Создать или обновить поток и, если он офферный, слить его привязки."""
     stream = await session.get(Stream, raw.stream_id)
     first_import = stream is None
@@ -266,9 +286,20 @@ async def _apply_stream(session: AsyncSession, campaign_id: int, raw: RawStream)
     stream.fetched_at = clock.now()
     await session.flush()
 
-    if await find_pending(session, stream.id) is not None:
-        # Исход публикации ещё не разобран: слияние могло бы принять наш же PUT за чужую правку.
-        return [_push_checking(stream)]
+    pending = await find_pending(session, stream.id)
+    if pending is not None:
+        if read_started_at is None:
+            return [_push_checking(stream)]
+        outcome = await recovery.resolve_from_list(
+            session, stream, raw, pending, read_started_at=read_started_at
+        )
+        if outcome == "settling":
+            return [_push_checking(stream)]
+        if outcome == "resend":
+            if resend_push_ids is None:
+                raise RuntimeError("Missing resend list")
+            resend_push_ids.append(pending.id)
+            return []
     if raw.schema != _OFFER_SCHEMA and not was_offer_stream:
         return []
 
@@ -282,7 +313,9 @@ async def _apply_stream(session: AsyncSession, campaign_id: int, raw: RawStream)
     return await _merge_stream(session, stream, remote, first_import=first_import)
 
 
-async def _mark_stream_missing(session: AsyncSession, stream: Stream) -> list[Notice]:
+async def _mark_stream_missing(
+    session: AsyncSession, stream: Stream, read_started_at: datetime | None = None
+) -> list[Notice]:
     """Поток пропал из ответа Keitaro: только чтение, привязки остаются как были."""
     notices: list[Notice] = []
     if not stream.deleted_in_keitaro:
@@ -290,8 +323,12 @@ async def _mark_stream_missing(session: AsyncSession, stream: Stream) -> list[No
         notices.append(
             Notice(level="warning", code="stream_deleted", text=f"Поток «{stream.name}» удалён в Keitaro")
         )
-    if await find_pending(session, stream.id) is not None:
-        notices.append(_push_checking(stream))
+    pending = await find_pending(session, stream.id)
+    if pending is not None:
+        if read_started_at is None:
+            notices.append(_push_checking(stream))
+        else:
+            await publisher.finish(pending.id, "failed", "stream_deleted", session=session)
     return notices
 
 

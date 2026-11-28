@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 4 |
 | Сложность | M (ревью gpt-6.2-sol) |
 | Требования PRD | ED-4, ED-10, ED-17 |
@@ -34,8 +34,8 @@ backend/tests/integration/test_sync_recovery.py
 
 ## План
 
-- [ ] 1. `fetch` запоминает `read_started_at = clock.now()` **до** `list_streams` и передаёт его в `apply_remote_streams`. Для потока с `pending` — `recovery.resolve_from_list(..., read_started_at=…)`; исход `settling` → поток не сливается + notice; поток исчез → `finish(failed, stream_deleted, session=…)`; стал не `landings` → `finish(conflict, session=…)` + `readonly_reason=invalid_remote_state` (как в `recover`). Правила «до дедлайна» уже внутри `resolve_from_list` — не дублировать.
-- [ ] 2. `apply_remote_streams` возвращает `ApplyResult.resend_push_ids`; в `fetch` после закрытия транзакции — `recovery.resend(push_id)` для каждого (под той же блокировкой) и при успехе — повторное слияние этого потока.
+- [x] 1. `fetch` запоминает `read_started_at = clock.now()` **до** `list_streams` и передаёт его в `apply_remote_streams`. Для потока с `pending` — `recovery.resolve_from_list(..., read_started_at=…)`; исход `settling` → поток не сливается + notice; поток исчез → `finish(failed, stream_deleted, session=…)`; стал не `landings` → `finish(conflict, session=…)` + `readonly_reason=invalid_remote_state` (как в `recover`). Правила «до дедлайна» уже внутри `resolve_from_list` — не дублировать.
+- [x] 2. `apply_remote_streams` возвращает `ApplyResult.resend_push_ids`; в `fetch` после закрытия транзакции — `recovery.resend(push_id)` для каждого (под той же блокировкой) и при успехе — повторное слияние этого потока.
 - [ ] 3. Тесты, `verify`.
 
 ## Тесты
@@ -60,8 +60,8 @@ backend/tests/integration/test_sync_recovery.py
 
 - [ ] Все тесты из «Тесты» существуют и проходят, включая прежние тесты синхронизации.
 - [ ] `verify` проходит целиком.
-- [ ] Изменены только файлы из «Владеет».
-- [ ] Ни одного HTTP-вызова внутри `write_tx`.
+- [x] Изменены только файлы из «Владеет».
+- [x] Ни одного HTTP-вызова внутри `write_tx`.
 
 ## Блокеры
 
@@ -69,4 +69,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+итерация 1: реализовал восстановление и повтор PUT после транзакции, добавил тесты; дальше — запуск verify вне песочницы после зависания pytest.
