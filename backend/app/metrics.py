@@ -7,14 +7,19 @@
 from typing import Literal, get_args
 
 from fastapi import FastAPI
-from fastapi.responses import PlainTextResponse
-from prometheus_client import CollectorRegistry, Counter, Histogram
+from fastapi.responses import PlainTextResponse, Response
+from fastapi.routing import iter_route_contexts
+from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Histogram, generate_latest
+from prometheus_fastapi_instrumentator import Instrumentator
+from prometheus_fastapi_instrumentator import metrics as http_metrics
 
 PushMetricResult = Literal["ok", "conflict", "failed", "recovered", "outcome_unknown"]
 CreateMetricResult = Literal["ok", "rolled_back", "rollback_failed"]
 
 # Значение метки `status`, когда ответа от Keitaro не было.
 _NO_RESPONSE = "none"
+# Значение метки `handler` для пути вне маршрутов приложения (так же его называет инструментатор).
+_UNTEMPLATED = "none"
 
 
 class _AppMetrics:
@@ -56,20 +61,42 @@ def _check_result(result: str, allowed: tuple[str, ...]) -> None:
         raise ValueError(f"Неизвестный исход {result!r}; допустимы: {', '.join(allowed)}")
 
 
-def install(app: FastAPI) -> None:
-    """Подключить сбор HTTP-метрик и `GET /metrics`. Вызывается при сборке приложения."""
-    # Импорт внутри функции: метрики вызывает клиент Keitaro, от которого зависит `app.api.deps`.
-    from app.api.deps import api_router, stub
+def _instrument_http(app: FastAPI, registry: CollectorRegistry) -> None:
+    """Стандартные HTTP-метрики; метка `handler` — только шаблон маршрута, `/metrics` не учитывается."""
+    record = http_metrics.default(registry=registry)
+    if record is None:
+        raise RuntimeError("HTTP-метрики в этом реестре уже зарегистрированы")
 
+    def record_by_template(info: http_metrics.Info) -> None:
+        # Для пути с лишним или недостающим «/» инструментатор отдаёт вместо шаблона сам путь, вместе
+        # с ID. Маршруты читаются здесь: роутеры подключаются уже после `install`.
+        if info.modified_handler not in {route.path for route in iter_route_contexts(app.routes)}:
+            info.modified_handler = _UNTEMPLATED
+        record(info)
+
+    instrumentator = Instrumentator(registry=registry, excluded_handlers=["^/metrics$"])
+    instrumentator.add(record_by_template).instrument(app)
+
+
+def install(app: FastAPI) -> None:
+    """Подключить сбор HTTP-метрик и `GET /metrics`. Вызывается при сборке приложения.
+
+    Каждый вызов заводит новый реестр: счётчики начинаются с нуля.
+    """
+    # Импорт внутри функции: метрики вызывает клиент Keitaro, от которого зависит `app.api.deps`.
+    from app.api.deps import api_router
+
+    global _current
+    current = _current = _AppMetrics()
     router = api_router(tags=["system"])
 
     @router.get("/metrics", response_class=PlainTextResponse)
-    @stub
-    async def metrics() -> str:
+    async def metrics() -> Response:
         """Метрики в текстовом формате Prometheus."""
-        raise NotImplementedError
+        return Response(generate_latest(current.registry), media_type=CONTENT_TYPE_LATEST)
 
     app.include_router(router)
+    _instrument_http(app, current.registry)
 
 
 def observe_keitaro_call(

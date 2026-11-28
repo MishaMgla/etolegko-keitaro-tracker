@@ -38,7 +38,7 @@ backend/tests/integration/test_metrics.py
 ## План
 
 - [x] 1. Реестр, счётчики и гистограмма с метками из документа; проверка допустимых значений `result` (неизвестное → `ValueError`).
-- [ ] 2. `install`: `prometheus-fastapi-instrumentator` с группировкой по шаблонам роутов, исключение `/metrics`, эндпоинт `/metrics`.
+- [x] 2. `install`: `prometheus-fastapi-instrumentator` с группировкой по шаблонам роутов, исключение `/metrics`, эндпоинт `/metrics`.
 - [ ] 3. Тесты, `verify`.
 
 ## Тесты
@@ -71,3 +71,4 @@ _(пусто)_
 ## Журнал
 
 - итерация 1: пункт 1 — свой реестр, бизнес-метрики, `ValueError` на неизвестный `result`; дальше — `install` и `/metrics`.
+- итерация 1: пункт 2 — `install` (инструментатор и `/metrics`, свой реестр на каждое приложение; путь вне маршрутов, в том числе с лишним «/», — `handler="none"`) и тесты; дальше — `verify`.
