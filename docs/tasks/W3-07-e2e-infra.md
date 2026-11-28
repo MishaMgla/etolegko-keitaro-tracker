@@ -51,7 +51,7 @@ Makefile
 ## План
 
 - [x] 1. `testing.py` и тест.
-- [ ] 2. `docker-compose.e2e.yml`: имена, порты, `E2E_MODE`, `FAKE_CONTROL_ENABLED`, профиль `fake`.
+- [x] 2. `docker-compose.e2e.yml`: имена, порты, `E2E_MODE`, `FAKE_CONTROL_ENABLED`, профиль `fake`.
 - [ ] 3. Фикстуры и хелперы Playwright.
 - [ ] 4. `smoke.spec.ts`: главная открывается, профиль `fake` в шапке, `fake.calls()` доступен.
 - [ ] 5. `make e2e`, джоба CI (сборка образов, `npx playwright install --with-deps chromium`, запуск, трассировки и видео в артефакты при падении).
@@ -89,3 +89,4 @@ _(пусто)_
 
 итерация 1: подготовлены reset-эндпоинт и интеграционные тесты; дальше проверить их и продолжить план.
 итерация 2: проверен reset и исправлен Origin в тесте отсутствия маршрута; дальше настроить e2e compose.
+итерация 3: изолированы имя проекта, том и порты e2e Compose; дальше реализовать фикстуры и хелперы Playwright.
