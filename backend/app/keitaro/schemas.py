@@ -53,7 +53,9 @@ class KStream(_KModel):
     state: str
     filters: list[KFilter] = Field(default_factory=list)
     # Без значения по умолчанию: ответ без `offers` нельзя принять за поток без офферов.
-    offers: list[dict[str, Any]]
+    # Элементы — как пришли (в т.ч. не-объекты): форму проверяют check_raw / parse_remote,
+    # чтобы одна битая привязка помечала свой поток, а не валила весь ответ.
+    offers: list[Any]
 
     def to_raw(self) -> RawStream:
         return RawStream(
