@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | review |
 | Волна | 1 |
 | Сложность | M |
 | Требования PRD | NFR-2, NFR-9, NFR-11 |
@@ -48,13 +48,13 @@ README.md
 
 ## План
 
-- [ ] 1. `backend/Dockerfile` (uv, многоэтапная сборка, пользователь `app`).
-- [ ] 2. `frontend/Dockerfile` (npm ci → vite build → nginx), `nginx.conf`.
-- [ ] 3. `docker-compose.yml`, `docker-compose.e2e.yml`.
-- [ ] 4. `scripts/check_compose.sh`: `docker compose config -q` для обоих вариантов, если Docker есть; иначе — пропуск с сообщением.
-- [ ] 5. `backend/tests/test_deploy_config.py` — статические проверки конфигурации (без Docker).
-- [ ] 6. Раздел «Запуск» в `README.md`: `docker compose up` (эмулятор), профиль `fake`, порт, переменные из `.env.example`.
-- [ ] 7. `verify`.
+- [x] 1. `backend/Dockerfile` (uv, многоэтапная сборка, пользователь `app`).
+- [x] 2. `frontend/Dockerfile` (npm ci → vite build → nginx), `nginx.conf`.
+- [x] 3. `docker-compose.yml`, `docker-compose.e2e.yml`.
+- [x] 4. `scripts/check_compose.sh`: `docker compose config -q` для обоих вариантов, если Docker есть; иначе — пропуск с сообщением.
+- [x] 5. `backend/tests/test_deploy_config.py` — статические проверки конфигурации (без Docker).
+- [x] 6. Раздел «Запуск» в `README.md`: `docker compose up` (эмулятор), профиль `fake`, порт, переменные из `.env.example`.
+- [x] 7. `verify`.
 
 ## Тесты
 
@@ -86,12 +86,12 @@ docker compose --profile fake down -v
 
 ## Критерии приёмки
 
-- [ ] Все тесты из «Тесты» существуют и проходят.
-- [ ] `verify` проходит.
+- [x] Все тесты из «Тесты» существуют и проходят.
+- [x] `verify` проходит.
 - [ ] [оркестратор] `verify-orchestrator` проходит после слияния волны 1.
-- [ ] Изменены только файлы из «Владеет».
+- [x] Изменены только файлы из «Владеет».
 - [ ] [оркестратор] С хоста недоступен порт бэкенда (`curl 127.0.0.1:8000` не отвечает).
-- [ ] Раздел «Запуск» README описывает оба способа: Docker (эмулятор и `fake`) и локально (`make setup && make dev`).
+- [x] Раздел «Запуск» README описывает оба способа: Docker (эмулятор и `fake`) и локально (`make setup && make dev`).
 
 ## Блокеры
 
@@ -99,4 +99,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+итерация 1: сделаны пункты 1–7 (`verify` и `scripts/check_compose.sh` проходят; образы и стек не собирались и не запускались — шаги Dockerfile повторены локально, `nginx.conf` проверен локальным nginx); дальше — оркестратору: `verify-orchestrator` после W1-05 (compose ждёт `python` в образе fake и порт 8090), проверить `/health` после `docker compose restart backend` (nginx запоминает IP бэкенда; при автоперезапуске самим Docker это не покрыто `restart: true`); W3-07: подсеть стека — `DOCKER_SUBNET`, в e2e — `E2E_DOCKER_SUBNET` (в `.env.example` этих переменных нет); новый вход сборки фронта (например, `public/`) нужно добавить в `COPY`.
