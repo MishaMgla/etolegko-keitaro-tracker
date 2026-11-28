@@ -4,6 +4,7 @@ from app import db, errors
 from app.api.schemas import CampaignCreated, CreateCampaignIn
 from app.countries import is_valid_country
 from app.models import Offer
+from app.services import catalog
 
 
 async def _validate_input(input: CreateCampaignIn) -> CreateCampaignIn:
@@ -23,7 +24,24 @@ async def _validate_input(input: CreateCampaignIn) -> CreateCampaignIn:
     return input.model_copy(update={"name": name, "geo": geo})
 
 
+async def _resolve_references(input: CreateCampaignIn) -> CreateCampaignIn:
+    fields = ("domain_id", "group_id", "traffic_source_id")
+    if all(getattr(input, field) is not None for field in fields):
+        return input
+    defaults = (await catalog.catalog_with_defaults()).defaults
+    values = {
+        field: getattr(input, field) if getattr(input, field) is not None else getattr(defaults, field)
+        for field in fields
+    }
+    problems: list[errors.FieldError] = [
+        {"field": field, "message": "Выберите значение"} for field, value in values.items() if value is None
+    ]
+    if problems:
+        raise errors.validation_error(problems)
+    return input.model_copy(update=values)
+
+
 async def create_campaign(input: CreateCampaignIn) -> CampaignCreated:
     """Проверить вход, создать кампанию и два потока, сохранить локально; при сбое — откатить."""
-    input = await _validate_input(input)
+    input = await _resolve_references(await _validate_input(input))
     raise NotImplementedError

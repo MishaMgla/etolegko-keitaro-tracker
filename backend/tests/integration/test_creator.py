@@ -41,3 +41,36 @@ async def test_invalid_input_reports_field(
 
     assert caught.value.http_status == 422
     assert field in [error["field"] for error in caught.value.errors]
+
+
+async def test_reference_defaults_and_explicit_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.api.schemas import CatalogDefaults, CatalogResponse
+    from app.services import catalog, creator
+
+    async def references() -> CatalogResponse:
+        return CatalogResponse(
+            domains=[],
+            groups=[],
+            traffic_sources=[],
+            defaults=CatalogDefaults(domain_id=1, group_id=2, traffic_source_id=3),
+        )
+
+    monkeypatch.setattr(catalog, "catalog_with_defaults", references)
+    body = CreateCampaignIn(name="OK", geo=["AU"], offer_id=42, group_id=20)
+    resolved = await creator._resolve_references(body)
+    assert (resolved.domain_id, resolved.group_id, resolved.traffic_source_id) == (1, 20, 3)
+
+
+async def test_missing_reference_defaults_report_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.api.schemas import CatalogDefaults, CatalogResponse
+    from app.services import catalog, creator
+
+    async def references() -> CatalogResponse:
+        return CatalogResponse(domains=[], groups=[], traffic_sources=[], defaults=CatalogDefaults())
+
+    monkeypatch.setattr(catalog, "catalog_with_defaults", references)
+    body = CreateCampaignIn(name="OK", geo=["AU"], offer_id=42, group_id=20)
+    with pytest.raises(DomainError) as caught:
+        await creator._resolve_references(body)
+    assert caught.value.http_status == 422
+    assert {error["field"] for error in caught.value.errors} == {"domain_id", "traffic_source_id"}
