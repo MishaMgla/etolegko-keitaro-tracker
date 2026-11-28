@@ -246,9 +246,9 @@ async def test_resolve_from_list_in_transaction(
         assert (await session.get_one(StreamPush, push_id)).status == ("confirmed" if applied else "pending")
 
 
-@pytest.mark.parametrize("applied", [False, True])
-async def test_multiple_puts_wait_before_resolving(
-    keitaro_mock: KeitaroMock, clock: ManualClock, applied: bool
+@pytest.mark.parametrize(("put_count", "applied"), [(1, False), (2, False), (2, True)])
+async def test_uncertain_remote_state_waits_before_resolving(
+    keitaro_mock: KeitaroMock, clock: ManualClock, put_count: int, applied: bool
 ) -> None:
     from app.models import StreamPush
     from app.services import recovery
@@ -258,7 +258,7 @@ async def test_multiple_puts_wait_before_resolving(
         await factories.make_binding(session, 5000, 18001, share=50, base_share=100)
         await factories.make_binding(session, 5000, 18002, share=50, base_status="none")
         push = await factories.make_pending_push(session, 5000, ambiguous_at=clock.now)
-        push.put_count = 2
+        push.put_count = put_count
         push_id = push.id
     offers = [(18001, "active", 50), (18002, "active", 50)] if applied else [(18001, "active", 70)]
     mock_get_stream(keitaro_mock, stream_payload(offers=offers))
