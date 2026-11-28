@@ -5,7 +5,7 @@ ENV_FILE := $(wildcard $(CURDIR)/.env)
 UV_RUN := uv run --locked
 UV_RUN_ENV := $(UV_RUN) $(if $(ENV_FILE),--env-file "$(ENV_FILE)")
 
-.PHONY: setup dev migrate test e2e lint up down types backup
+.PHONY: setup dev migrate test coverage perf e2e lint up down types backup
 
 setup:
 	cd backend && uv sync --locked
@@ -29,6 +29,16 @@ test:
 	cd backend && $(UV_RUN) pytest
 	cd fake_keitaro && $(UV_RUN) pytest
 	cd frontend && npm run test
+
+coverage:
+	cd backend && $(UV_RUN) pytest --disable-socket --allow-hosts=127.0.0.1,localhost -m 'not perf' --cov=app --cov-report=xml
+	cd backend && $(UV_RUN) coverage report --include='app/services/*' --fail-under=80
+	cd backend && for file in shares merge snapshot push_decision; do \
+		$(UV_RUN) coverage report --include="app/services/$$file.py" --fail-under=100 || exit $$?; \
+	done
+
+perf:
+	cd backend && $(UV_RUN) pytest --disable-socket --allow-hosts=127.0.0.1,localhost -m perf
 
 # Имя проекта и порты e2e-стека общие, поэтому параллельные запуски ждут друг друга (где есть flock).
 e2e:
