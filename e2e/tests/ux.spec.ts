@@ -51,7 +51,7 @@ test('мобильный редактор: добавление, архив и �
     await row(id).getByRole('button', { name: 'Действия оффера' }).click();
     await page.getByRole('menuitem', { name }).click();
   };
-  await stream.getByRole('button', { name: 'Оффер' }).click();
+  await stream.getByRole('button', { name: 'Оффер', exact: true }).click();
   await page.getByRole('combobox', { name: 'Поиск оффера' }).fill('18002');
   await page.getByRole('option', { name: /18002/ }).click();
   await stream.getByRole('button', { name: 'Добавить' }).click();
