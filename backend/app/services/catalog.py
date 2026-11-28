@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from fastapi import FastAPI
-from sqlalchemy import delete, func, select
+from sqlalchemy import ColumnElement, case, delete, func, or_, select
 from sqlalchemy.dialects.sqlite import insert
 
 from app import clock, db, errors
@@ -16,13 +16,15 @@ from app.keitaro import provider
 from app.keitaro.client import KeitaroClient
 from app.keitaro.errors import KeitaroError
 from app.keitaro.schemas import KOffer
-from app.models import Offer
+from app.models import Offer, StreamOffer
 from app.queries import get_meta, set_meta
 from app.services import background
 
 _logger = app_logging.get_logger(__name__)
 
 _SYNCED_AT_KEY = "offers_synced_at"
+# Наибольшее целое SQLite: число больше него драйвер не принимает.
+_MAX_SQLITE_INT = 2**63 - 1
 
 
 @dataclass
@@ -143,8 +145,38 @@ async def _warmup() -> None:
 
 
 async def search_offers(q: str, limit: int, exclude_stream_id: int | None) -> list[OfferItem]:
-    """Поиск в кэше; офферы потока `exclude_stream_id` исключаются до применения `limit`."""
-    raise NotImplementedError
+    """Поиск в кэше; офферы потока `exclude_stream_id` исключаются до применения `limit`.
+
+    Порядок: точный ID, начало названия, подстрока названия, код страны; внутри группы — по ID.
+    Регистр и пробелы по краям `q` не учитываются; по запросу из одних пробелов не находится ничего.
+    """
+    needle = q.strip().lower()
+    if not needle:
+        return []
+    # `instr`, а не LIKE: `%` и `_` в запросе — обычные символы.
+    position = func.instr(Offer.name_lc, needle)
+    country = func.json_each(Offer.countries).table_valued("value")
+    in_countries = select(country.c.value).where(func.lower(country.c.value) == needle).exists()
+    ranked: list[ColumnElement[bool]] = [position == 1, position > 1, in_countries]
+    offer_id = _as_offer_id(needle)
+    if offer_id is not None:
+        ranked.insert(0, Offer.id == offer_id)
+    rank = case(*((condition, index) for index, condition in enumerate(ranked)), else_=len(ranked))
+    statement = select(Offer).where(or_(*ranked)).order_by(rank, Offer.id).limit(limit)
+    if exclude_stream_id is not None and abs(exclude_stream_id) <= _MAX_SQLITE_INT:
+        # Все привязки потока, включая убранные: повторно добавить такой оффер нельзя.
+        bound = select(StreamOffer.offer_id).where(StreamOffer.stream_id == exclude_stream_id)
+        statement = statement.where(Offer.id.not_in(bound))
+    async with db.read_session() as s:
+        offers = await s.scalars(statement)
+        return [OfferItem(id=offer.id, name=offer.name, countries=offer.countries) for offer in offers]
+
+
+def _as_offer_id(needle: str) -> int | None:
+    if not (needle.isascii() and needle.isdigit()):
+        return None
+    value = int(needle)
+    return value if value <= _MAX_SQLITE_INT else None
 
 
 async def offers_status() -> OffersStatus:

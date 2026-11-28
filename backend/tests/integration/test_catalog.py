@@ -17,7 +17,7 @@ from app.keitaro.client import KeitaroClient
 from app.models import Offer
 from app.queries import get_meta
 from app.services import catalog
-from tests.factories import make_offer
+from tests.factories import make_binding, make_offer, make_stream
 from tests.helpers import ManualClock, capture_logs, started_app
 from tests.keitaro_mock import KeitaroMock, load_fixture
 
@@ -180,6 +180,130 @@ async def test_concurrent_refreshes_do_not_overlap(keitaro: KeitaroMock) -> None
     await asyncio.gather(catalog.refresh_offers(), catalog.refresh_offers())
 
     assert peak == 1
+
+
+# --- Поиск ---
+
+
+async def found(q: str, limit: int = 20, exclude_stream_id: int | None = None) -> list[int]:
+    return [item.id for item in await catalog.search_offers(q, limit, exclude_stream_id)]
+
+
+@pytest.fixture
+async def full_catalog(keitaro: KeitaroMock) -> list[dict[str, Any]]:
+    """Кэш из полного каталога фикстуры `offers.json`; вызовы Keitaro после наполнения забыты."""
+    payload: list[dict[str, Any]] = load_fixture("offers.json")
+    keitaro.get("/offers").respond(json=payload)
+    await catalog.refresh_offers()
+    keitaro.reset_calls()
+    return payload
+
+
+async def test_search_by_exact_id_comes_first(full_catalog: list[dict[str, Any]]) -> None:
+    items = await catalog.search_offers("18002", 20, None)
+
+    expected = next(item for item in full_catalog if item["id"] == 18002)
+    assert items[0].model_dump() == {"id": 18002, "name": expected["name"], "countries": ["TH"]}
+
+
+async def test_search_by_name(full_catalog: list[dict[str, Any]]) -> None:
+    items = await catalog.search_offers("fungi", 100, None)
+
+    expected = sorted(item["id"] for item in full_catalog if "fungiclean" in item["name"].lower())
+    assert [item.id for item in items] == expected
+    assert all("Fungiclean" in item.name for item in items)
+
+
+async def test_search_by_country_code(full_catalog: list[dict[str, Any]]) -> None:
+    items = await catalog.search_offers("TH", 100, None)
+
+    with_country = {item["id"] for item in full_catalog if "TH" in item["country"]}
+    in_name = {item["id"] for item in full_catalog if "th" in item["name"].lower()}
+    assert with_country
+    assert {item.id for item in items} == with_country | in_name
+
+
+@pytest.mark.parametrize(("q", "same_as"), [("FUNGI", "fungi"), ("th", "TH"), ("  Fungi ", "fungi")])
+async def test_search_ignores_case(full_catalog: list[dict[str, Any]], q: str, same_as: str) -> None:
+    result = await found(q)
+
+    assert result
+    assert result == await found(same_as)
+
+
+async def test_search_ignores_case_of_non_ascii_names(keitaro: KeitaroMock) -> None:
+    keitaro.get("/offers").respond(json=[offer_payload(1, "Фунги Клин")])
+    await catalog.refresh_offers()
+
+    assert await found("фУНГИ") == [1]
+    assert await found("клин") == [1]
+
+
+async def test_search_ranking(keitaro: KeitaroMock) -> None:
+    # Номера обратны рангам: порядок по одному ID дал бы другой результат.
+    await seed(
+        (1, "Nothing", ("42",)),
+        (2, "Pack 42 pills", ("CL",)),
+        (3, "x42", ("CL",)),
+        (4, "42 Slim", ("42",)),
+        (5, "42 Detox", ("CL",)),
+        (42, "Exact", ("CL",)),
+        (420, "Unrelated", ("CL",)),
+    )
+
+    assert await found("42") == [42, 4, 5, 2, 3, 1]
+    assert await found("42", limit=3) == [42, 4, 5]
+
+
+async def test_search_country_match_is_exact(keitaro: KeitaroMock) -> None:
+    await seed((1, "One", ("TH", "VN")), (2, "Two", ()), (3, "Three", ("CL",)))
+
+    assert await found("vn") == [1]
+    assert await found("v") == []
+
+
+@pytest.mark.parametrize("q", ["%", "_", "   ", "\\", "' OR 1=1 --", "9" * 40, "²"])
+async def test_search_treats_query_as_plain_text(keitaro: KeitaroMock, q: str) -> None:
+    await seed((1, "One", ("CL",)))
+
+    assert await found(q) == []
+
+
+async def test_search_matches_wildcard_characters_literally(keitaro: KeitaroMock) -> None:
+    await seed((1, "100% Keto", ("CL",)), (2, "100 Keto", ("CL",)))
+
+    assert await found("100%") == [1]
+
+
+async def test_search_excludes_bound_offers_before_limit(keitaro: KeitaroMock) -> None:
+    await seed(*((offer_id, f"Alpha {offer_id}", ("CL",)) for offer_id in range(1, 26)))
+    async with database.write_tx() as s:
+        await make_stream(s, id=5000)
+        await make_stream(s, id=5001, position=3)
+        for offer_id in range(1, 21):
+            # Убранная привязка тоже исключается.
+            await make_binding(s, 5000, offer_id, status="removed" if offer_id == 1 else "active")
+        await make_binding(s, 5001, 21)
+
+    assert await found("alpha", exclude_stream_id=5000) == [21, 22, 23, 24, 25]
+    assert await found("alpha", limit=1, exclude_stream_id=5000) == [21]
+    assert await found("alpha") == list(range(1, 21))
+    assert await found("alpha", exclude_stream_id=999) == list(range(1, 21))
+    assert await found("alpha", exclude_stream_id=10**30) == list(range(1, 21))
+
+
+async def test_search_does_not_call_keitaro(
+    keitaro: KeitaroMock, settings: Settings, clock: ManualClock
+) -> None:
+    # Ни пустой, ни устаревший кэш не повод идти в Keitaro из автокомплита (OBS-6).
+    assert await found("one") == []
+    await seed((1, "One", ("CL",)))
+    clock.advance(settings.offers_cache_ttl_seconds * 10)
+
+    assert await found("one") == [1]
+    await catalog.offers_status()
+
+    assert keitaro.calls == []
 
 
 # --- TTL ---
