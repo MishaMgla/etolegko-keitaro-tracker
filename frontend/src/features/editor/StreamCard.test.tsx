@@ -1,5 +1,6 @@
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { callsTo } from '@/test/msw';
 
 import { makeOfferRow, makeStreamView } from '@/test/factories';
 import { renderWithProviders } from '@/test/render';
@@ -106,5 +107,21 @@ describe('StreamCard', () => {
     renderWithProviders(<StreamCard stream={makeStreamView()} />);
 
     expect(screen.getAllByRole('button', { name: 'Удалить' })).toHaveLength(2);
+  });
+  it('управляет выравниванием и отменой изменений', async () => {
+    const { user, rerender } = renderWithProviders(<StreamCard stream={makeStreamView()} />);
+    expect(screen.queryByRole('button', { name: 'Выровнять доли' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Отменить' })).toBeDisabled();
+    rerender(<StreamCard stream={makeStreamView({ dirty: true, share_sum_invalid: true })} />);
+    await user.click(screen.getByRole('button', { name: 'Выровнять доли' }));
+    expect(callsTo('POST', '/api/streams/11/normalize')).toBe(1);
+    await user.click(screen.getByRole('button', { name: 'Отменить' }));
+    expect(callsTo('POST', '/api/streams/11/cancel')).toBe(1);
+  });
+
+  it('открывает историю потока', async () => {
+    const { user } = renderWithProviders(<StreamCard stream={makeStreamView()} />);
+    await user.click(screen.getByRole('button', { name: 'История' }));
+    expect(await screen.findByRole('dialog', { name: 'История' })).toBeInTheDocument();
   });
 });

@@ -1,4 +1,9 @@
-import { type ReactNode, useId } from 'react';
+import { useIsMutating } from '@tanstack/react-query';
+import { type ReactNode, useId, useState } from 'react';
+
+import { mutationKeys, useStreamAction } from '@/api/hooks';
+import { Button } from '@/components/ui/button';
+import { showApiError } from '@/features/campaigns/show-api-error';
 
 import type { StreamView } from '@/api/types';
 import { Badge } from '@/components/ui/badge';
@@ -8,6 +13,7 @@ import { cn } from '@/lib/utils';
 
 import { AddOfferControl } from './AddOfferControl';
 import { OfferRow } from './OfferRow';
+import { HistorySheet } from './HistorySheet';
 import { OfferActions } from './OfferActions';
 
 export interface StreamCardProps {
@@ -79,6 +85,11 @@ function OffersTable({ stream }: { stream: StreamView }) {
  */
 export function StreamCard({ stream, actionsSlot, bannersSlot, footerSlot }: StreamCardProps) {
   const titleId = useId();
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const action = useStreamAction(stream.id);
+  const busy = useIsMutating({ mutationKey: mutationKeys.stream(stream.id) }) > 0;
+  const run = (type: 'normalize' | 'cancel') =>
+    action.mutate({ type }, { onError: (error) => showApiError(error, 'Не удалось изменить поток.') });
   // Жёлтым бывает только офферный поток: остальные не редактируются.
   const dirty = stream.is_offer_stream && stream.dirty;
 
@@ -106,6 +117,31 @@ export function StreamCard({ stream, actionsSlot, bannersSlot, footerSlot }: Str
           </div>
           {actionsSlot && <div className="flex flex-wrap gap-2">{actionsSlot}</div>}
         </div>
+        {stream.is_offer_stream && (
+          <div className="flex flex-wrap gap-2">
+            {stream.share_sum_invalid && (
+              <Button
+                type="button"
+                disabled={busy || !!stream.readonly_reason}
+                onClick={() => run('normalize')}
+              >
+                Выровнять доли
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!stream.dirty || busy || !!stream.readonly_reason}
+              onClick={() => run('cancel')}
+            >
+              Отменить
+            </Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setHistoryOpen(true)}>
+              История
+            </Button>
+            <HistorySheet streamId={stream.id} open={historyOpen} onOpenChange={setHistoryOpen} />
+          </div>
+        )}
         {bannersSlot}
         {stream.is_offer_stream && <OffersTable stream={stream} />}
         {stream.is_offer_stream && (
