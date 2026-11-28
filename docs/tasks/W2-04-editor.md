@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 2 |
 | Сложность | L |
 | Требования PRD | ED-5, ED-6, ED-7, ED-8, ED-11, ED-17, SH-2 |
@@ -40,11 +40,11 @@ backend/tests/integration/test_editor_history.py
 
 ## План
 
-- [ ] 1. `ensure_editable` (не офферный → `not_offer_stream`; `readonly_reason` → `stream_readonly`; `pending` → `push_in_progress`).
-- [ ] 2. Действия по правилам `05-editor-engine.md` (Remove только `active`, неопубликованная строка удаляется; Bring back без pin; Cancel сначала удаляет `none`, снимает `normalize_pending`; Normalize ставит `normalize_pending`).
-- [ ] 3. Пересчёт через `shares.recompute` для Add/Remove/Bring back/Normalize; notices из результата.
-- [ ] 4. События `stream_events` (`scope="draft"`, доли до/после только при изменении) в той же транзакции; `list_events` с курсором.
-- [ ] 5. Тесты, `verify`.
+- [x] 1. `ensure_editable` (не офферный → `not_offer_stream`; `readonly_reason` → `stream_readonly`; `pending` → `push_in_progress`).
+- [x] 2. Действия по правилам `05-editor-engine.md` (Remove только `active`, неопубликованная строка удаляется; Bring back без pin; Cancel сначала удаляет `none`, снимает `normalize_pending`; Normalize ставит `normalize_pending`).
+- [x] 3. Пересчёт через `shares.recompute` для Add/Remove/Bring back/Normalize; notices из результата.
+- [x] 4. События `stream_events` (`scope="draft"`, доли до/после только при изменении) в той же транзакции; `list_events` с курсором.
+- [x] 5. Тесты, `verify`.
 
 ## Тесты
 
@@ -74,11 +74,11 @@ backend/tests/integration/test_editor_history.py
 
 ## Критерии приёмки
 
-- [ ] Все тесты из «Тесты» существуют и проходят.
-- [ ] `verify` проходит целиком.
-- [ ] Изменены только файлы из «Владеет».
-- [ ] Сервис не вызывает Keitaro (проверено строгим моком).
-- [ ] Каждое действие — одна `write_tx`; событие пишется в ней же.
+- [x] Все тесты из «Тесты» существуют и проходят.
+- [x] `verify` проходит целиком.
+- [x] Изменены только файлы из «Владеет».
+- [x] Сервис не вызывает Keitaro (проверено строгим моком).
+- [x] Каждое действие — одна `write_tx`; событие пишется в ней же.
 
 ## Блокеры
 
@@ -86,4 +86,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+итерация 1: выполнены пункты 1–5 — `ensure_editable`, семь действий, пересчёт, события и `list_events`, 134 теста (покрытие `editor.py` 100%), `verify` и весь backend (1135 тестов) прошли. Решения для ревью: Bring back не архивной строки → 409 `offer_already_bound` (отдельной фабрики нет); `updated_at` существующих строк действия не меняют, чтобы Cancel возвращал строки побайтно (ED-11); дальше — ревью
