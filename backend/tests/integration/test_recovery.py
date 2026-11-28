@@ -210,11 +210,17 @@ async def test_recover_confirms_applied_snapshot_without_wait_or_resend(
 
 
 @pytest.mark.parametrize(
-    ("applied", "elapsed", "expected"),
-    [(True, 0, "confirmed"), (False, 0, "settling"), (False, 31, "resend")],
+    ("applied", "elapsed", "put_count", "expected"),
+    [
+        (True, 0, 1, "confirmed"),
+        (True, 0, 2, "settling"),
+        (True, 31, 2, "confirmed"),
+        (False, 0, 1, "settling"),
+        (False, 31, 1, "resend"),
+    ],
 )
 async def test_resolve_from_list_in_transaction(
-    clock: ManualClock, applied: bool, elapsed: int, expected: str
+    clock: ManualClock, applied: bool, elapsed: int, put_count: int, expected: str
 ) -> None:
     from app.models import StreamPush
     from app.services import recovery
@@ -225,6 +231,7 @@ async def test_resolve_from_list_in_transaction(
         await factories.make_binding(session, 5000, 18001, share=50, base_share=100)
         await factories.make_binding(session, 5000, 18002, share=50, base_status="none")
         push = await factories.make_pending_push(session, 5000, ambiguous_at=clock.now)
+        push.put_count = put_count
         push_id = push.id
         clock.advance(elapsed)
         offers = (
@@ -241,9 +248,11 @@ async def test_resolve_from_list_in_transaction(
             )
             == expected
         )
-        assert push.status == ("confirmed" if applied else "pending")
+        assert push.status == ("confirmed" if expected == "confirmed" else "pending")
     async with db.read_session() as session:
-        assert (await session.get_one(StreamPush, push_id)).status == ("confirmed" if applied else "pending")
+        assert (await session.get_one(StreamPush, push_id)).status == (
+            "confirmed" if expected == "confirmed" else "pending"
+        )
 
 
 @pytest.mark.parametrize(("put_count", "applied"), [(1, False), (2, False), (2, True)])
