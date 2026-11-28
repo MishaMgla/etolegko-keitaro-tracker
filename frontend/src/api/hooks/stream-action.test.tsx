@@ -87,6 +87,30 @@ describe('useStreamAction', () => {
     expect(callsTo('GET', '/api/campaigns/1')).toBe(2);
   });
 
+  it('не теряет перечитывание карточки, отменённое следующей правкой', async () => {
+    const { result, queryClient } = await renderEditor();
+    const fresh = makeCampaignView({ name: 'Из БД' });
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get('/api/campaigns/1', async () => {
+        await gate;
+        return HttpResponse.json(fresh);
+      }),
+    );
+    void queryClient.invalidateQueries({ queryKey: queryKeys.campaign(1), exact: true });
+    await waitFor(() => expect(callsTo('GET', '/api/campaigns/1')).toBe(2));
+
+    const done = result.current.action.mutateAsync({ type: 'pin', offerId: 101 });
+    await waitFor(() => expect(callsTo('GET', '/api/campaigns/1')).toBe(3));
+    release();
+    await done;
+
+    await waitFor(() => expect(result.current.campaign.data).toEqual(fresh));
+  });
+
   it.each(['remove', 'restore', 'pin', 'unpin'] as const)('%s вызывает свой эндпоинт', async (type) => {
     const { result } = await renderEditor();
 

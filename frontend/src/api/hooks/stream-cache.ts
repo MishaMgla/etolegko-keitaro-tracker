@@ -41,12 +41,21 @@ export async function applyStreamResult(
   versions: Map<string, number> | undefined,
 ): Promise<void> {
   const filters = campaignsWithStream(streamId);
+  // Карточка, которая уже перечитывается или ждёт перечитывания: отмена чтения и подстановка потока
+  // сняли бы эту пометку, поэтому после них перечитывание нужно запросить заново.
+  const stale = new Set(
+    queryClient
+      .getQueryCache()
+      .findAll(filters)
+      .filter((query) => query.state.isInvalidated || query.state.fetchStatus !== 'idle')
+      .map((query) => query.queryHash),
+  );
   // Начатое раньше чтение карточки не должно перезаписать свежий поток старым.
   await queryClient.cancelQueries(filters);
   for (const query of queryClient.getQueryCache().findAll(filters)) {
-    if (versions?.get(query.queryHash) !== query.state.dataUpdateCount) {
-      void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true });
-    } else {
+    // Пока шла мутация, карточка обновилась: её ответ может быть старее того, что уже на экране.
+    const overtaken = versions?.get(query.queryHash) !== query.state.dataUpdateCount;
+    if (!overtaken) {
       queryClient.setQueryData<CampaignView>(
         query.queryKey,
         (campaign) =>
@@ -55,6 +64,9 @@ export async function applyStreamResult(
             streams: campaign.streams.map((item) => (item.id === stream.id ? stream : item)),
           },
       );
+    }
+    if (overtaken || stale.has(query.queryHash)) {
+      void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true });
     }
   }
   invalidateStreamDerived(queryClient, streamId);

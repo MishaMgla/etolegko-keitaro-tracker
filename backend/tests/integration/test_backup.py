@@ -61,7 +61,7 @@ def test_failed_backup_removes_partial_file(tmp_path: Path, monkeypatch: pytest.
     class FailedSource:
         def backup(self, destination: sqlite3.Connection) -> None:
             assert not list(out.glob("*.db"))
-            assert len(list(out.glob("*.db.partial"))) == 1
+            assert len(list(out.glob("*.partial"))) == 1
             raise sqlite3.OperationalError("copy failed")
 
         def close(self) -> None:

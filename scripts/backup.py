@@ -5,6 +5,7 @@ import argparse
 import os
 import sqlite3
 import sys
+import tempfile
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -29,19 +30,20 @@ def main() -> None:
         parser.error(f"База данных не найдена: {source}")
     args.out.mkdir(parents=True, exist_ok=True)
     destination = args.out / f"{settings.keitaro_profile}-{datetime.now():%Y%m%d-%H%M%S}.db"
-    if destination.exists():
-        raise FileExistsError(destination)
-    partial = destination.with_suffix(".db.partial")
-    with partial.open("x"):
-        pass
+    # Своё временное имя у каждого запуска: параллельный бэкап не может писать в тот же файл.
+    handle, temporary = tempfile.mkstemp(dir=args.out, prefix=f"{destination.stem}-", suffix=".partial")
+    os.close(handle)
+    partial = Path(temporary)
     try:
         with closing(sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True)) as src:
             with closing(sqlite3.connect(partial)) as dst:
                 src.backup(dst)
-        os.replace(partial, destination)
-    except Exception:
+        # `mkstemp` даёт 0600, а копию при восстановлении читает пользователь контейнера.
+        partial.chmod(0o644)
+        # В отличие от переименования, `link` не перезаписывает уже опубликованную копию.
+        os.link(partial, destination)
+    finally:
         partial.unlink(missing_ok=True)
-        raise
     print(destination)
 
 

@@ -234,22 +234,34 @@ React (nginx) ──/api──▶ FastAPI ──▶ Keitaro Admin API
 **Локально:** `make backup` (другой профиль — `make backup PROFILE=fake`) кладёт файл в `backups/`.
 Восстановление: остановить `make dev`, затем из корня репозитория:
 
-Если задан `DATA_DIR`, используйте каталог `<DATA_DIR>/<профиль>` вместо `backend/data/<профиль>`.
-
 ```bash
-mkdir -p backend/data/<профиль>
-cp backups/<файл>.db backend/data/<профиль>/app.db
-rm -f backend/data/<профиль>/app.db-wal backend/data/<профиль>/app.db-shm
+PROFILE=emulator                 # или fake
+FILE=emulator-ГГГГММДД-ЧЧММСС.db # имя файла из backups/
+mkdir -p "backend/data/$PROFILE"
+cp "backups/$FILE" "backend/data/$PROFILE/app.db"
+rm -f "backend/data/$PROFILE/app.db-wal" "backend/data/$PROFILE/app.db-shm"
 ```
 
-**Docker:** `make backup DOCKER=1` кладёт файл в том приложения, в `/app/data/backups/`. Скопировать на
-хост: `docker compose cp backend:/app/data/backups ./backups`. Восстановление из копии на хосте,
-в том числе после потери тома:
+Если задан `DATA_DIR`, база лежит в `<DATA_DIR>/<профиль>` (относительный путь считается от
+`backend/`) — подставьте этот каталог вместо `backend/data/$PROFILE`.
+
+**Docker:** `make backup DOCKER=1` кладёт файл в том приложения, в `/app/data/backups/`. Скопировать
+копии на хост:
 
 ```bash
+docker compose cp backend:/app/data/backups/. ./backups
+```
+
+Восстановление из копии на хосте, в том числе после потери тома:
+
+```bash
+PROFILE=emulator                 # или fake
+FILE=emulator-ГГГГММДД-ЧЧММСС.db # имя файла из backups/
 docker compose stop backend
-docker compose run --rm --no-deps -v "$PWD/backups:/restore:ro" backend sh -c 'mkdir -p /app/data/<профиль> && cp /restore/<файл>.db /app/data/<профиль>/app.db && rm -f /app/data/<профиль>/app.db-wal /app/data/<профиль>/app.db-shm'
-docker compose start backend
+docker compose run --rm --no-deps -v "$PWD/backups:/restore:ro" backend sh -c \
+  "mkdir -p /app/data/$PROFILE && cp /restore/$FILE /app/data/$PROFILE/app.db && rm -f /app/data/$PROFILE/app.db-wal /app/data/$PROFILE/app.db-shm"
+docker compose up -d
 ```
 
-Для профиля fake добавьте к командам `docker compose` флаг `--profile fake`.
+Для профиля fake добавьте к командам `docker compose` флаг `--profile fake` и задайте те же переменные,
+что при запуске.
