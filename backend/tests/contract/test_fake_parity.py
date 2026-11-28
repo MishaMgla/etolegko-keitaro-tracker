@@ -1,5 +1,7 @@
 """Сверка формы ответов fake с фикстурами эмулятора."""
 
+from typing import Any
+
 import pytest
 
 
@@ -26,21 +28,25 @@ def test_shape_checks_nested_keys_and_empty_lists() -> None:
         assert_shape({"offers": []}, {"offers": [{"id": 2}]})
 
 
-async def test_campaign_stream_lifecycle(fake_transport):
+async def test_campaign_stream_lifecycle(fake_transport: Any) -> None:
     from app.keitaro.client import KeitaroClient
     from app.keitaro.errors import KeitaroNotFound, KeitaroValidationError
     from app.keitaro.schemas import KCampaignCreate, KFilter, KOfferBinding, KStreamCreate
     from tests.keitaro_mock import load_fixture
 
-    async def on_call(*args):
+    async def on_call(*args: object, **kwargs: object) -> None:
         pass
 
     client = KeitaroClient(
-        "http://keitaro.test/admin_api/v1", "test-key", 5, transport=fake_transport, on_call=on_call
+        "http://keitaro.test/admin_api/v1",
+        "test-key",
+        5,
+        transport=fake_transport,
+        on_call=on_call,
     )
-    responses = []
+    responses: list[Any] = []
 
-    async def capture(response):
+    async def capture(response: Any) -> None:
         await response.aread()
         if response.is_success:
             responses.append(response.json())
@@ -58,7 +64,7 @@ async def test_campaign_stream_lifecycle(fake_transport):
             assert_shape(raw, load_fixture(fixture))
             assert len(parsed) == len(raw)
             if fixture == "offers.json":
-                assert [(o.id, o.countries) for o in parsed] == [(o["id"], o["country"]) for o in raw]
+                assert [(o.id, o.countries) for o in parsed] == [(o["id"], o["country"]) for o in raw]  # type: ignore[union-attr]
 
         campaign = await client.create_campaign(
             KCampaignCreate(name="My campaign", domain_id=1813, group_id=10332, traffic_source_id=836)
@@ -108,7 +114,8 @@ async def test_campaign_stream_lifecycle(fake_transport):
         assert error.value.offer_id == 99999999
         with pytest.raises(KeitaroValidationError):
             await client.replace_stream_offers(
-                flow2.id, [KOfferBinding.model_construct(offer_id=18001, share=100, state="weird")]
+                flow2.id,
+                [KOfferBinding.model_construct(offer_id=18001, share=100, state="weird")],  # type: ignore[arg-type]
             )
         replaced = await client.replace_stream_offers(
             flow2.id, [KOfferBinding(offer_id=18001, share=100, state="active")]
@@ -123,7 +130,7 @@ async def test_campaign_stream_lifecycle(fake_transport):
         await client.aclose()
 
 
-async def test_empty_api_key_is_unauthorized(fake_transport):
+async def test_empty_api_key_is_unauthorized(fake_transport: Any) -> None:
     import httpx
 
     async with httpx.AsyncClient(

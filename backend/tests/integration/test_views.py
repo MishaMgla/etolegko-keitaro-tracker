@@ -263,7 +263,7 @@ async def test_non_offer_stream_has_neutral_flags() -> None:
 async def test_readonly_reason(campaign_deleted: bool, flags: dict[str, bool], reason: str | None) -> None:
     async with write_tx() as s:
         await make_campaign(s, deleted_in_keitaro=campaign_deleted)
-        await make_stream_with_offers(s, **flags)
+        await make_stream_with_offers(s, **flags)  # type: ignore[arg-type]
 
     assert (await _view()).readonly_reason == reason
 

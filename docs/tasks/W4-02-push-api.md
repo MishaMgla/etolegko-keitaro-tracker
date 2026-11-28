@@ -56,7 +56,7 @@ backend/tests/api/test_push_api.py
 
 ```bash verify
 (cd backend && uv run pytest tests/api/test_push_api.py tests/api/test_streams_api.py -q)
-(cd backend && uv run ruff check app tests && uv run mypy app)
+(cd backend && uv run ruff check app tests && uv run mypy app tests)
 ```
 
 ## Критерии приёмки

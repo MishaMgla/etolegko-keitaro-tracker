@@ -44,7 +44,7 @@ backend/app/services/creator.py
 
 ```bash verify
 (cd backend && uv run pytest tests/integration/test_creator_failures.py tests/integration/test_creator.py -q)
-(cd backend && uv run ruff check app tests && uv run mypy app)
+(cd backend && uv run ruff check app tests && uv run mypy app tests)
 ```
 
 ## Критерии приёмки

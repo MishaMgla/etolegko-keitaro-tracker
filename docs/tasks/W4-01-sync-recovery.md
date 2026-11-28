@@ -53,7 +53,7 @@ backend/tests/integration/test_sync_recovery.py
 
 ```bash verify
 (cd backend && uv run pytest tests/integration/test_sync_recovery.py tests/integration/test_sync.py -q)
-(cd backend && uv run ruff check app tests && uv run mypy app)
+(cd backend && uv run ruff check app tests && uv run mypy app tests)
 ```
 
 ## Критерии приёмки

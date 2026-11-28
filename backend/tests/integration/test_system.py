@@ -185,7 +185,13 @@ async def test_fingerprint_depends_on_message_and_first_stack_line() -> None:
 
 @pytest.mark.usefixtures("db")
 async def test_record_error_makes_context_json_safe() -> None:
-    context = {"path": Path("dir/x"), "nan": float("nan"), "inf": [float("-inf")], "bad": "a\ud800b", 1: 2}
+    context: dict[Any, Any] = {
+        "path": Path("dir/x"),
+        "nan": float("nan"),
+        "inf": [float("-inf")],
+        "bad": "a\ud800b",
+        1: 2,
+    }
 
     await system.record_error("backend", "error", "a\ud800b", context=context)
 
@@ -502,7 +508,7 @@ async def test_retention_task_waits_an_hour_between_passes(monkeypatch: pytest.M
         await asyncio.Future()
 
     monkeypatch.setattr(system, "purge_old_errors", purge)
-    monkeypatch.setattr(system.asyncio, "sleep", sleep)
+    monkeypatch.setattr("app.services.system.asyncio.sleep", sleep)
     app = FastAPI()
 
     system.start_retention_task(app)

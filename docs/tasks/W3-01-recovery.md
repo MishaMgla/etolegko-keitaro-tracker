@@ -66,7 +66,7 @@ backend/tests/integration/test_recovery_crash.py
 
 ```bash verify
 (cd backend && uv run pytest tests/integration/test_recovery.py tests/integration/test_recovery_crash.py -q)
-(cd backend && uv run ruff check app tests && uv run mypy app)
+(cd backend && uv run ruff check app tests && uv run mypy app tests)
 ```
 
 ## Критерии приёмки
