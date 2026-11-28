@@ -10,6 +10,10 @@ from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import db, errors
+from app.errors import LockBusy
+from app.locks import campaign_locks
+from app.queries import find_pending, load_stream
 from app.services.notices import Notice
 
 
@@ -22,7 +26,35 @@ class PushResult:
 
 
 async def push(stream_id: int, confirm_empty: bool) -> PushResult:
+    """Опубликовать черновик потока. Под блокировкой кампании; занята — 409 без ожидания."""
+    async with db.read_session() as s:
+        stream = await load_stream(s, stream_id)
+    if stream is None:
+        raise errors.stream_not_found(stream_id)
+    try:
+        await campaign_locks.try_acquire(stream.campaign_id)
+    except LockBusy:
+        raise errors.push_in_progress() from None
+    try:
+        return await _push_locked(stream_id, confirm_empty)
+    finally:
+        campaign_locks.release(stream.campaign_id)
+
+
+async def _push_locked(stream_id: int, confirm_empty: bool) -> PushResult:
+    async with db.read_session() as s:
+        abandoned = await find_pending(s, stream_id)
+    if abandoned is not None:
+        # Блокировка наша, значит эту публикацию никто не выполняет: сначала разбираем её.
+        return await _recover(abandoned.id)
     raise NotImplementedError
+
+
+async def _recover(push_id: int) -> PushResult:
+    # Импорт внутри функции: `recovery` сам импортирует этот модуль.
+    from app.services import recovery
+
+    return await recovery.recover(push_id)
 
 
 async def confirm(push_id: int, *, session: AsyncSession | None = None) -> PushResult:

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 2 |
 | Сложность | L (ревью gpt-6.2-sol) |
 | Требования PRD | ED-9, ED-14, ED-16, ED-10 (исходы без неоднозначности) |
@@ -38,7 +38,7 @@ backend/tests/integration/test_publisher.py
 
 ## План
 
-- [ ] 1. Блокировка кампании (`try_acquire`, занята → 409 `push_in_progress`); брошенная `pending` → `recovery.recover`.
+- [x] 1. Блокировка кампании (`try_acquire`, занята → 409 `push_in_progress`); брошенная `pending` → `recovery.recover`.
 - [ ] 2. T1: снимок, валидация (422), «нечего публиковать» → `noop`, запись `pending`; `in_flight_pushes`.
 - [ ] 3. GET потока: 404 → поток удалён, `failed` `stream_deleted`; прочие ошибки → `failed`, 502; `check_raw` → проблемы → поток помечен, `failed`, 409 `stream_readonly`; `decide_before_put`.
 - [ ] 4. PUT (кроме `pin_only`), `put_count += 1`; ошибки по таблице: `KeitaroUnavailable` → `failed`; 401/403 → `failed` `keitaro_auth_failed`; 404 → поток удалён; 406 → `failed` `offer_rejected` с `offer_id`; `may_have_applied` → `mark_ambiguous` + `recovery.recover`.
@@ -86,4 +86,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+- итерация 1: пункт 1 — блокировка кампании и передача брошенной `pending` в `recovery.recover`; дальше — T1.
