@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | in_progress |
+| Статус | review |
 | Волна | 2 |
 | Сложность | S |
 | Требования PRD | OBS-8, OBS-6 (`/metrics` без Keitaro) |
