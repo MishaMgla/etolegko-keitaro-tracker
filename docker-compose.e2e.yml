@@ -18,6 +18,7 @@ services:
       KEITARO_API_KEY: fake-local-key
       E2E_MODE: "true"
       APP_PORT: "18080"
+      ALLOWED_ORIGINS: ""
       SENTRY_DSN: ""
       FORWARDED_ALLOW_IPS: ${E2E_DOCKER_SUBNET:-10.213.58.0/24}
 

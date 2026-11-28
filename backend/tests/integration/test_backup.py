@@ -1,5 +1,6 @@
 import json
 import os
+import runpy
 import shutil
 import sqlite3
 import subprocess
@@ -7,6 +8,7 @@ import sys
 from pathlib import Path
 
 import httpx
+import pytest
 from fastapi import FastAPI
 from sqlalchemy import text
 
@@ -46,6 +48,36 @@ def test_backup_copies_wal_and_rejects_missing_database(tmp_path: Path) -> None:
     assert not (data / "emulator" / "app.db").exists()
 
 
+def test_failed_backup_removes_partial_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "data" / "fake" / "app.db"
+    source.parent.mkdir(parents=True)
+    source.touch()
+    out = tmp_path / "out"
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("KEITARO_API_KEY", "test-key-123")
+    monkeypatch.setattr(sys, "argv", ["backup.py", "--profile", "fake", "--out", str(out)])
+    connect = sqlite3.connect
+
+    class FailedSource:
+        def backup(self, destination: sqlite3.Connection) -> None:
+            assert not list(out.glob("*.db"))
+            assert len(list(out.glob("*.db.partial"))) == 1
+            raise sqlite3.OperationalError("copy failed")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        sqlite3,
+        "connect",
+        lambda database, **kwargs: FailedSource() if kwargs.get("uri") else connect(database),
+    )
+    script = Path(__file__).resolve().parents[3] / "scripts" / "backup.py"
+    with pytest.raises(sqlite3.OperationalError, match="copy failed"):
+        runpy.run_path(str(script), run_name="__main__")
+    assert list(out.iterdir()) == []
+
+
 async def test_backup_restores_running_app(
     app: FastAPI, client: httpx.AsyncClient, settings: Settings, tmp_path: Path
 ) -> None:
@@ -83,6 +115,7 @@ async def test_backup_restores_running_app(
     code = """
 import asyncio, json
 import httpx
+import pytest
 from asgi_lifespan import LifespanManager
 from app.main import create_app
 from app.services import catalog

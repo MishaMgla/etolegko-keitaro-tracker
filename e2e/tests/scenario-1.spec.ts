@@ -34,10 +34,8 @@ test('scenario-1: создание кампании и переход в ред�
   await expect(editor).toBeVisible();
   const calls = await fake.calls();
   expect(calls.filter((call: { method: string; path: string }) => call.method === 'POST' && call.path === '/campaigns')).toHaveLength(1);
-  const streamPath = `/campaigns/${campaign.id}/streams`;
-  const streamCalls = calls.filter((call: { method: string; path: string }) => call.method === 'GET' && call.path === streamPath).length;
   await editor.click();
   await expect(page.getByRole('heading', { name: 'E2E создание' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Flow 2' })).toBeVisible();
-  expect((await fake.calls()).filter((call: { method: string; path: string }) => call.method === 'GET' && call.path === streamPath)).toHaveLength(streamCalls);
+  expect(await fake.calls()).toEqual(calls);
 });

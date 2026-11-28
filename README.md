@@ -57,7 +57,9 @@ KEITARO_PROFILE=fake KEITARO_API_KEY=fake-local-key KEITARO_BASE_URL= docker com
 - `DATA_DIR` и `FORWARDED_ALLOW_IPS` из `.env` в Docker не используются.
 - Внутренней сети назначена подсеть `10.213.57.0/24`. Если она уже занята, задайте другую:
   `DOCKER_SUBNET=10.213.99.0/24`.
-- Данные лежат в томе `app-data` и переживают перезапуск.
+- База обёртки лежит в томе `app-data` и переживает перезапуск. Кампании и потоки fake Keitaro
+  хранятся в памяти и после перезапуска стека пропадают; после «Получить потоки» такие кампании
+  помечаются удалёнными.
 
 Остановить: `docker compose down`, для профиля fake — `docker compose --profile fake down`. Флаг `-v`
 дополнительно удаляет том вместе с базами обоих профилей.
@@ -232,17 +234,21 @@ React (nginx) ──/api──▶ FastAPI ──▶ Keitaro Admin API
 **Локально:** `make backup` (другой профиль — `make backup PROFILE=fake`) кладёт файл в `backups/`.
 Восстановление: остановить `make dev`, затем из корня репозитория:
 
+Если задан `DATA_DIR`, используйте каталог `<DATA_DIR>/<профиль>` вместо `backend/data/<профиль>`.
+
 ```bash
+mkdir -p backend/data/<профиль>
 cp backups/<файл>.db backend/data/<профиль>/app.db
 rm -f backend/data/<профиль>/app.db-wal backend/data/<профиль>/app.db-shm
 ```
 
 **Docker:** `make backup DOCKER=1` кладёт файл в том приложения, в `/app/data/backups/`. Скопировать на
-хост: `docker compose cp backend:/app/data/backups ./backups`. Восстановление:
+хост: `docker compose cp backend:/app/data/backups ./backups`. Восстановление из копии на хосте,
+в том числе после потери тома:
 
 ```bash
 docker compose stop backend
-docker compose run --rm --no-deps backend sh -c 'cp /app/data/backups/<файл>.db /app/data/<профиль>/app.db && rm -f /app/data/<профиль>/app.db-wal /app/data/<профиль>/app.db-shm'
+docker compose run --rm --no-deps -v "$PWD/backups:/restore:ro" backend sh -c 'mkdir -p /app/data/<профиль> && cp /restore/<файл>.db /app/data/<профиль>/app.db && rm -f /app/data/<профиль>/app.db-wal /app/data/<профиль>/app.db-shm'
 docker compose start backend
 ```
 

@@ -2,6 +2,7 @@
 """Создать согласованную копию SQLite через Online Backup API."""
 
 import argparse
+import os
 import sqlite3
 import sys
 from contextlib import closing
@@ -28,14 +29,18 @@ def main() -> None:
         parser.error(f"База данных не найдена: {source}")
     args.out.mkdir(parents=True, exist_ok=True)
     destination = args.out / f"{settings.keitaro_profile}-{datetime.now():%Y%m%d-%H%M%S}.db"
-    with destination.open("x"):
+    if destination.exists():
+        raise FileExistsError(destination)
+    partial = destination.with_suffix(".db.partial")
+    with partial.open("x"):
         pass
     try:
         with closing(sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True)) as src:
-            with closing(sqlite3.connect(destination)) as dst:
+            with closing(sqlite3.connect(partial)) as dst:
                 src.backup(dst)
+        os.replace(partial, destination)
     except Exception:
-        destination.unlink(missing_ok=True)
+        partial.unlink(missing_ok=True)
         raise
     print(destination)
 
