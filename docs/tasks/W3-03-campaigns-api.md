@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | review |
 | Волна | 3 |
 | Сложность | M |
 | Требования PRD | ED-1, ED-3, ED-4 (HTTP), OBS-6 (F5 карточки) |
@@ -33,10 +33,10 @@ backend/tests/api/test_campaigns_api.py
 
 ## План
 
-- [ ] 1. `GET /api/campaigns?refresh=auto|force` → `sync.list_campaigns`.
-- [ ] 2. `GET /api/campaigns/{id}` → `sync.open_campaign` (авто-Fetch) → `views.campaign_view`; `LockBusy` → 409 `sync_in_progress`; 404.
-- [ ] 3. `POST /api/campaigns/{id}/fetch` → `sync.fetch` → `{campaign, notices}`.
-- [ ] 4. Тесты, `verify`.
+- [x] 1. `GET /api/campaigns?refresh=auto|force` → `sync.list_campaigns`.
+- [x] 2. `GET /api/campaigns/{id}` → `sync.open_campaign` (авто-Fetch) → `views.campaign_view`; `LockBusy` → 409 `sync_in_progress`; 404.
+- [x] 3. `POST /api/campaigns/{id}/fetch` → `sync.fetch` → `{campaign, notices}`.
+- [x] 4. Тесты, `verify`.
 
 ## Тесты
 
@@ -58,9 +58,9 @@ backend/tests/api/test_campaigns_api.py
 
 ## Критерии приёмки
 
-- [ ] Все тесты из «Тесты» существуют и проходят.
-- [ ] `verify` проходит целиком.
-- [ ] Изменены только файлы из «Владеет».
+- [x] Все тесты из «Тесты» существуют и проходят.
+- [x] `verify` проходит целиком.
+- [x] Изменены только файлы из «Владеет».
 
 ## Блокеры
 
@@ -68,4 +68,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+итерация 1: реализовал API кампаний и тесты; verify прошёл с временным пробуждением asyncio из-за ограничений окружения; дальше проверка оркестратора
