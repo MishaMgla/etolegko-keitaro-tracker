@@ -3,10 +3,14 @@
 Keitaro — строгий respx-мок; `recovery.recover` подменён и только считает вызовы.
 """
 
+import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
+from sqlalchemy import select
 
 from app import db as database
 from app.config import Settings
@@ -14,12 +18,13 @@ from app.errors import DomainError
 from app.keitaro.client import KeitaroClient
 from app.keitaro.provider import set_client
 from app.locks import campaign_locks
-from app.models import StreamPush
+from app.models import OperationLog, Stream, StreamEvent, StreamOffer, StreamPush
+from app.queries import find_pending, load_bindings
 from app.services import publisher, recovery
 from app.services.publisher import PushResult
 from tests import factories
 from tests.helpers import ManualClock, count_rows
-from tests.keitaro_mock import KeitaroMock
+from tests.keitaro_mock import KeitaroMock, mock_get_stream, stream_payload
 
 CAMPAIGN_ID = 1000
 STREAM_ID = 5000
@@ -190,3 +195,168 @@ async def test_deleted_campaign_is_not_published(keitaro_mock: KeitaroMock) -> N
 
     assert error.context == {"reason": "campaign_deleted"}
     await assert_nothing_sent(keitaro_mock)
+
+
+# --- Фаза GET: ничего не отправлено ---
+
+# Черновик по умолчанию: оффер 18003 добавлен, доли пересчитаны (`seed_added_offer`).
+BASE = [(18001, "active", 50), (18002, "active", 50)]
+DRAFT = [(18001, "active", 34), (18002, "active", 33), (18003, "active", 33)]
+
+
+async def seed_added_offer() -> None:
+    """Жёлтый поток: база 50/50, локально добавлен 18003 → 34/33/33."""
+    async with database.write_tx() as s:
+        await factories.make_stream(s)
+        await factories.make_binding(s, STREAM_ID, 18001, share=34, base_share=50)
+        await factories.make_binding(s, STREAM_ID, 18002, share=33, base_share=50)
+        await factories.make_binding(s, STREAM_ID, 18003, share=33, base_status="none")
+
+
+async def only_push() -> StreamPush:
+    async with database.read_session() as s:
+        return (await s.scalars(select(StreamPush))).one()
+
+
+async def load_state() -> tuple[Stream, list[StreamOffer]]:
+    async with database.read_session() as s:
+        return await s.get_one(Stream, STREAM_ID), await load_bindings(s, STREAM_ID)
+
+
+def draft_and_base(rows: list[StreamOffer]) -> list[tuple[object, ...]]:
+    return [
+        (r.offer_id, r.status, r.share, r.pinned, r.base_status, r.base_share, r.base_pinned) for r in rows
+    ]
+
+
+async def operations() -> list[OperationLog]:
+    async with database.read_session() as s:
+        return list(await s.scalars(select(OperationLog).order_by(OperationLog.id)))
+
+
+async def assert_closed(status: str, error_code: str, *, put_count: int = 0) -> StreamPush:
+    """Попытка закрыта без подтверждения: статус, причина, журнал; база и события не тронуты."""
+    record = await only_push()
+    assert (record.status, record.error_code, record.put_count) == (status, error_code, put_count)
+    assert record.error_detail
+    assert record.finished_at is not None
+    assert record.ambiguous_at is None
+    assert campaign_locks.in_flight_pushes == set()
+    [entry] = await operations()
+    assert (entry.kind, entry.ok) == ("conflict" if status == "conflict" else "push", False)
+    assert (entry.campaign_id, entry.stream_id) == (CAMPAIGN_ID, STREAM_ID)
+    assert entry.details is not None and entry.details["error_code"] == error_code
+    async with database.read_session() as s:
+        assert await find_pending(s, STREAM_ID) is None
+        assert await count_rows(s, StreamEvent) == 0
+    return record
+
+
+async def test_conflict_keeps_draft(keitaro_mock: KeitaroMock) -> None:
+    await seed_added_offer()
+    _, before = await load_state()
+    changed = [(18001, "active", 60), (18002, "active", 40)]
+    mock_get_stream(keitaro_mock, stream_payload(offers=changed))
+
+    error = await domain_error()
+
+    assert (error.code, error.http_status) == ("push_conflict", 409)
+    await assert_closed("conflict", "push_conflict")
+    stream, rows = await load_state()
+    assert draft_and_base(rows) == draft_and_base(before)
+    assert not stream.deleted_in_keitaro and not stream.invalid_remote_state
+    assert keitaro_mock.calls == [("GET", "/streams/5000")]
+
+
+async def test_get_404_marks_stream_deleted(keitaro_mock: KeitaroMock) -> None:
+    await seed_added_offer()
+    keitaro_mock.get("/streams/5000").respond(404, json={"error": "Not found"})
+
+    error = await domain_error()
+
+    assert (error.code, error.context) == ("stream_readonly", {"reason": "deleted_in_keitaro"})
+    await assert_closed("failed", "stream_deleted")
+    stream, _ = await load_state()
+    assert stream.deleted_in_keitaro
+    assert keitaro_mock.calls == [("GET", "/streams/5000")]
+
+
+@pytest.mark.parametrize(
+    ("response", "code"),
+    [
+        (httpx.Response(500, json={"error": "boom"}), "keitaro_error"),
+        (httpx.Response(401, json={"error": "bad key"}), "keitaro_auth_failed"),
+        (httpx.Response(200, text="<html>"), "keitaro_error"),
+        (httpx.ReadTimeout("timeout"), "keitaro_unavailable"),
+        (httpx.ConnectError("refused"), "keitaro_unavailable"),
+    ],
+    ids=["500", "401", "not-json", "timeout", "connect"],
+)
+async def test_get_failure_unblocks_edits(
+    keitaro_mock: KeitaroMock,
+    recover_calls: list[int],
+    response: httpx.Response | Exception,
+    code: str,
+) -> None:
+    await seed_added_offer()
+    route = keitaro_mock.get("/streams/5000")
+    if isinstance(response, httpx.Response):
+        route.mock(return_value=response)
+    else:
+        route.mock(side_effect=response)
+
+    error = await domain_error()
+
+    assert (error.code, error.http_status) == (code, 502)
+    # `pending` не осталось, значит локальные действия снова доступны.
+    await assert_closed("failed", code)
+    assert recover_calls == []
+    assert all(call.method == "GET" for call in keitaro_mock.calls)
+
+
+@pytest.mark.parametrize(
+    ("remote", "flags", "reason"),
+    [
+        # Множества совпадают с базой: дубль заметен только в сыром ответе.
+        ({"offers": [*BASE, BASE[0]]}, (True, False), "has_duplicates"),
+        ({"offers": [BASE[0], (18002, "weird", 50)]}, (False, True), "invalid_remote_state"),
+        ({"offers": BASE, "schema": "redirect"}, (False, True), "invalid_remote_state"),
+        ({"offers": [BASE[0], (18002, "active", 500)]}, (False, True), "invalid_remote_state"),
+        ({"offers": [*BASE, (18001, "weird", 50)]}, (True, True), "has_duplicates"),
+    ],
+    ids=["duplicates", "weird-state", "redirect", "bad-share", "both"],
+)
+async def test_problem_stream_is_flagged(
+    keitaro_mock: KeitaroMock, remote: dict[str, Any], flags: tuple[bool, bool], reason: str
+) -> None:
+    await seed_added_offer()
+    _, before = await load_state()
+    mock_get_stream(keitaro_mock, stream_payload(**remote))
+
+    error = await domain_error()
+
+    assert (error.code, error.http_status, error.context) == ("stream_readonly", 409, {"reason": reason})
+    await assert_closed("failed", "stream_invalid")
+    stream, rows = await load_state()
+    assert (stream.has_duplicates, stream.invalid_remote_state) == flags
+    assert draft_and_base(rows) == draft_and_base(before)
+    assert keitaro_mock.calls == [("GET", "/streams/5000")]
+
+
+@pytest.mark.parametrize("interruption", [ValueError("bug"), asyncio.CancelledError()], ids=["bug", "cancel"])
+async def test_interruption_before_put_fails_attempt(
+    monkeypatch: pytest.MonkeyPatch, interruption: BaseException
+) -> None:
+    await seed_added_offer()
+
+    async def broken_get(self: KeitaroClient, stream_id: int) -> None:
+        raise interruption
+
+    monkeypatch.setattr(KeitaroClient, "get_stream", broken_get)
+
+    with pytest.raises(type(interruption)):
+        await publisher.push(STREAM_ID, False)
+
+    await assert_closed("failed", "push_interrupted")
+    async with campaign_locks.holding(CAMPAIGN_ID):
+        pass

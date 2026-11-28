@@ -5,22 +5,44 @@
 """
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Awaitable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import clock, db, errors
 from app.errors import DomainError, FieldError, LockBusy, ReadonlyReason
+from app.keitaro.errors import KeitaroError, KeitaroNotFound
+from app.keitaro.provider import get_client
 from app.locks import campaign_locks
-from app.models import Campaign, Stream, StreamOffer, StreamPush
+from app.logging import get_logger, sanitize
+from app.models import Campaign, OperationLog, Stream, StreamOffer, StreamPush
 from app.observability import get_request_id
 from app.queries import find_pending, load_bindings, load_campaign, load_stream
 from app.services import snapshot
 from app.services.merge import BindingState
 from app.services.notices import Notice
+from app.services.push_decision import BeforePutDecision, check_raw, decide_before_put
 from app.services.snapshot import OfferTriple, Snapshot
+
+_logger = get_logger(__name__)
+
+# Тексты `stream_pushes.error_detail`: их видит пользователь в `last_push_error`.
+_ERROR_DETAILS = {
+    "push_conflict": "Поток изменён в Keitaro: выполните Fetch",
+    "stream_deleted": "Поток удалён в Keitaro",
+    "stream_invalid": "Состояние потока в Keitaro не поддерживается",
+    "keitaro_unavailable": "Keitaro недоступен: публикацию можно повторить",
+    "keitaro_auth_failed": "Keitaro отклонил API-ключ",
+    "keitaro_error": "Keitaro вернул ошибку",
+    "offer_rejected": "Keitaro отклонил оффер",
+    "push_interrupted": "Публикация прервана до отправки изменений",
+}
+_DUPLICATES_DETAIL = "В потоке Keitaro есть повторяющиеся офферы"
+_OTHER_FAILURE_DETAIL = "Публикация не выполнена"
 
 
 @dataclass(frozen=True)
@@ -67,7 +89,7 @@ async def _push_locked(stream_id: int, confirm_empty: bool) -> PushResult:
     if attempt is None:
         return PushResult(stream_id, "noop", [])
     try:
-        raise NotImplementedError
+        return await _publish(attempt)
     finally:
         campaign_locks.in_flight_pushes.discard(attempt.push_id)
 
@@ -182,6 +204,82 @@ def _snapshot_json(snap: Snapshot) -> dict[str, Any]:
     }
 
 
+async def _publish(attempt: _Attempt) -> PushResult:
+    """Всё после T1: каждый выход — статус попытки, передача в `recovery` или причина на `pending`."""
+    async with _failing_if_interrupted(attempt.push_id):
+        decision = await _check_remote(attempt)
+    if decision == "already_applied":
+        return await confirm(attempt.push_id)
+    raise NotImplementedError
+
+
+@asynccontextmanager
+async def _failing_if_interrupted(push_id: int) -> AsyncIterator[None]:
+    """Фаза до PUT: непредвиденное прерывание — тоже `failed`, ведь ничего не отправлено.
+
+    `DomainError` — уже оформленный исход.
+    """
+    try:
+        yield
+    except DomainError:
+        raise
+    except BaseException:
+        await _best_effort(push_id, finish(push_id, "failed", "push_interrupted"))
+        raise
+
+
+async def _best_effort(push_id: int, write: Awaitable[None]) -> None:
+    """Записать состояние попытки, не подменяя ошибку, из-за которой это понадобилось.
+
+    Если не удалось, `pending` остаётся «брошенной» и разбирается восстановлением.
+    """
+    try:
+        await write
+    except Exception:
+        _logger.error("push_state_not_saved", push_id=push_id, exc_info=True)
+
+
+async def _check_remote(attempt: _Attempt) -> BeforePutDecision:
+    """GET потока перед PUT. Возвращает `proceed` или `already_applied`; остальное — ошибка."""
+    push_id = attempt.push_id
+    try:
+        remote = await get_client().get_stream(attempt.stream_id)
+    except KeitaroNotFound:
+        raise await _stream_deleted(push_id) from None
+    except KeitaroError as error:
+        # Ничего не отправляли: любая ошибка GET — просто неудача, публикацию можно повторить.
+        await finish(push_id, "failed", error.code)
+        raise _keitaro_failure(error) from error
+
+    raw = remote.to_raw()
+    problems = check_raw(raw)
+    if problems:
+        # До сравнения множеств: дублей оно не замечает, а на неверной форме падает.
+        await finish(push_id, "failed", "stream_invalid", flag_stream=problems)
+        raise errors.stream_readonly("has_duplicates" if "duplicates" in problems else "invalid_remote_state")
+
+    decision = decide_before_put(raw.offers, attempt.base, attempt.snapshot)
+    if decision == "conflict":
+        await finish(push_id, "conflict", "push_conflict")
+        raise errors.push_conflict()
+    return decision
+
+
+async def _stream_deleted(push_id: int) -> DomainError:
+    await finish(push_id, "failed", "stream_deleted", mark_stream_deleted=True)
+    return errors.stream_readonly("deleted_in_keitaro")
+
+
+def _keitaro_failure(error: KeitaroError) -> DomainError:
+    """Ошибка клиента → 502 с тем же кодом, что записан в попытку."""
+    factories = {
+        "keitaro_unavailable": errors.keitaro_unavailable,
+        "keitaro_auth_failed": errors.keitaro_auth_failed,
+    }
+    factory = factories.get(error.code, errors.keitaro_error)
+    return factory(error.status, error.message)
+
+
 async def _recover(push_id: int) -> PushResult:
     # Импорт внутри функции: `recovery` сам импортирует этот модуль.
     from app.services import recovery
@@ -203,8 +301,98 @@ async def finish(
     flag_stream: Sequence[str] | None = None,
     mark_stream_deleted: bool = False,
 ) -> None:
-    """Закрыть публикацию без подтверждения. Ошибку для клиента поднимает вызывающий."""
-    raise NotImplementedError
+    """Закрыть публикацию без подтверждения. Ошибку для клиента поднимает вызывающий.
+
+    `flag_stream` — коды проблем из `check_raw`: поток становится доступен только для чтения.
+    """
+    if session is None:
+        async with db.write_tx() as own:
+            await finish(
+                push_id,
+                status,
+                code,
+                session=own,
+                offer_id=offer_id,
+                flag_stream=flag_stream,
+                mark_stream_deleted=mark_stream_deleted,
+            )
+        return
+
+    if code is None:
+        code = "push_conflict" if status == "conflict" else "push_failed"
+    problems = set(flag_stream or ())
+    detail = _ERROR_DETAILS.get(code, _OTHER_FAILURE_DETAIL)
+    if "duplicates" in problems:
+        detail = _DUPLICATES_DETAIL
+    context = None if offer_id is None else {"offer_id": offer_id}
+    record = await _close_pending(
+        session,
+        push_id,
+        status=status,
+        error_code=code,
+        error_detail=sanitize(detail),
+        error_context=context,
+    )
+    stream = await _stream_of(session, record)
+    if mark_stream_deleted:
+        stream.deleted_in_keitaro = True
+    if "duplicates" in problems:
+        stream.has_duplicates = True
+    if problems - {"duplicates"}:
+        stream.invalid_remote_state = True
+    _log_operation(
+        session,
+        "conflict" if status == "conflict" else "push",
+        stream,
+        record,
+        ok=False,
+        details={"error_code": code, **(context or {})}
+        | ({"problems": sorted(problems)} if problems else {}),
+    )
+    await session.flush()
+
+
+async def _close_pending(s: AsyncSession, push_id: int, **values: Any) -> StreamPush:
+    """Перевести `pending` в конечный статус; уже закрытую попытку не переписывает (откат)."""
+    closed = await s.scalar(
+        update(StreamPush)
+        .where(StreamPush.id == push_id, StreamPush.status == "pending")
+        .values(finished_at=clock.now(), outcome_unknown=False, **values)
+        .returning(StreamPush.id)
+    )
+    if closed is None:
+        raise RuntimeError(f"Публикация {push_id} не найдена или уже завершена")
+    return await s.get_one(StreamPush, push_id, populate_existing=True)
+
+
+async def _stream_of(s: AsyncSession, record: StreamPush) -> Stream:
+    return await s.get_one(Stream, record.stream_id)
+
+
+def _log_operation(
+    s: AsyncSession,
+    kind: Literal["push", "conflict"],
+    stream: Stream,
+    record: StreamPush,
+    *,
+    ok: bool,
+    details: dict[str, Any],
+) -> None:
+    """Строка `operation_log`; то же событие уходит в stdout — на случай, если транзакция не сохранится."""
+    request_id = get_request_id() or record.request_id
+    full = sanitize({"push_id": record.id, "put_count": record.put_count, **details})
+    _logger.info("push_operation", kind=kind, ok=ok, stream_id=stream.id, request_id=request_id, **full)
+    s.add(
+        OperationLog(
+            kind=kind,
+            campaign_id=stream.campaign_id,
+            stream_id=stream.id,
+            ok=ok,
+            request_id=request_id,
+            details=full,
+            created_at=clock.now(),
+        )
+    )
 
 
 async def mark_ambiguous(push_id: int) -> None:
