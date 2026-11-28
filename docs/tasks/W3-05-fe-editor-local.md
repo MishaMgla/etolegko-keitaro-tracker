@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 3 |
 | Сложность | L |
 | Требования PRD | ED-5, ED-6, ED-7, ED-8, ED-11, ED-12, ED-17 (UI), SH-3, SH-4 (notices), QA-2 (часть) |
@@ -41,7 +41,7 @@ frontend/src/features/editor/StreamCard.test.tsx
 
 ## План
 
-- [ ] 1. `OfferActions` (в слот `OfferRow`): Pin/Unpin (иконка с `aria-label`), Remove, Bring back (неактивна с Tooltip при `!in_catalog`); недоступные по статусу — не показываются.
+- [x] 1. `OfferActions` (в слот `OfferRow`): Pin/Unpin (иконка с `aria-label`), Remove, Bring back (неактивна с Tooltip при `!in_catalog`); недоступные по статусу — не показываются.
 - [ ] 2. `AddOfferControl` (в слот `StreamCard`): `OfferCombobox` с `excludeStreamId` + «Добавить».
 - [ ] 3. Кнопки потока: «Выровнять доли» (видна при `share_sum_invalid`), «Отменить» (активна при `dirty`), «История».
 - [ ] 4. `HistorySheet`: бесконечная прокрутка, разделы «Черновик» / «Опубликовано», доли до/после.
@@ -78,4 +78,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+- итерация 1: добавлены действия над офферами и тесты; дальше — добавление оффера и остальные действия потока.

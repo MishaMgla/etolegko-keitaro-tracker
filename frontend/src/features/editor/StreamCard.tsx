@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { cn } from '@/lib/utils';
 
 import { OfferRow } from './OfferRow';
+import { OfferActions } from './OfferActions';
 
 export interface StreamCardProps {
   stream: StreamView;
@@ -45,7 +46,12 @@ function OffersTable({ stream }: { stream: StreamView }) {
       </TableHeader>
       <TableBody role="rowgroup" className="max-sm:block max-sm:space-y-2 max-sm:[&_tr:last-child]:border">
         {stream.offers.map((row) => (
-          <OfferRow key={row.offer_id} row={row} streamId={stream.id} />
+          <OfferRow
+            key={row.offer_id}
+            row={row}
+            streamId={stream.id}
+            actionsSlot={<OfferActions row={row} streamId={stream.id} disabled={!!stream.readonly_reason} />}
+          />
         ))}
         {stream.offers.length === 0 && (
           <TableRow role="row" className="max-sm:block">

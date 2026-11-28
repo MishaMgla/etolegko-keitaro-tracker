@@ -93,14 +93,18 @@ describe('StreamCard', () => {
     );
 
     const region = within(card(stream.name));
-    const slots = [region.getByRole('button'), region.getByText('Баннер'), region.getByText('Низ карточки')];
+    const slots = [
+      region.getByRole('button', { name: 'Действие' }),
+      region.getByText('Баннер'),
+      region.getByText('Низ карточки'),
+    ];
     expect(slots[0].compareDocumentPosition(slots[1])).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(slots[1].compareDocumentPosition(slots[2])).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
-  it('в режиме просмотра не содержит кнопок', () => {
+  it('показывает действия активных офферов', () => {
     renderWithProviders(<StreamCard stream={makeStreamView()} />);
 
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Удалить' })).toHaveLength(2);
   });
 });
