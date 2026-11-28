@@ -122,6 +122,8 @@ async def test_failed_rollback_reports_context_log_and_metric(
         "campaign_id": CAMPAIGN_ID,
         "step": "create_flow_2",
         "rolled_back": False,
+        "keitaro_status": 500,
+        "keitaro_message": "failed",
     }
     async with db.read_session() as session:
         log = await session.scalar(select(OperationLog).where(OperationLog.kind == "rollback"))
@@ -142,28 +144,29 @@ async def test_rollback_log_database_failure_is_logged_with_request_id(
     keitaro_mock.delete(f"/campaigns/{CAMPAIGN_ID}").respond(200, json=campaign_payload())
 
     write_tx = db.write_tx
-    calls = 0
 
     @asynccontextmanager
     async def fail_log_write() -> AsyncIterator[AsyncSession]:
-        nonlocal calls
-        calls += 1
-        if calls == 2:
-            raise RuntimeError("database unavailable")
         async with write_tx() as session:
             yield session
+            if any(isinstance(row, OperationLog) and row.kind == "rollback" for row in session.new):
+                raise RuntimeError("database unavailable")
 
     monkeypatch.setattr(db, "write_tx", fail_log_write)
-    response = await client.post("/api/campaigns", json=BODY, headers={"X-Request-ID": "request-123"})
+    request_id = "12345678-1234-1234-1234-123456789012"
+    response = await client.post("/api/campaigns", json=BODY, headers={"X-Request-ID": request_id})
     assert response.status_code == 502
     assert response.json()["context"] == {
         "campaign_id": CAMPAIGN_ID,
         "step": "create_flow_2",
         "rolled_back": True,
+        "keitaro_status": 500,
+        "keitaro_message": "failed",
     }
     output = capsys.readouterr().out
-    assert "Не удалось записать откат кампании" in output
-    assert "request-123" in output
+    assert any(
+        "Не удалось записать откат кампании" in line and request_id in line for line in output.splitlines()
+    )
 
 
 async def test_fetch_lock_timeout_rolls_back(
