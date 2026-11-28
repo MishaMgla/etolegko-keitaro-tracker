@@ -6,7 +6,7 @@ import os
 import sqlite3
 import sys
 import tempfile
-from contextlib import closing
+from contextlib import closing, suppress
 from datetime import datetime
 from pathlib import Path
 
@@ -14,6 +14,23 @@ root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root / "backend" if (root / "backend").is_dir() else root))
 
 from app.config import Settings  # noqa: E402
+
+
+def publish(partial: Path, destination: Path) -> None:
+    """Опубликовать готовую копию под итоговым именем, не перезаписывая существующую."""
+    # `mkstemp` даёт 0600, а копию при восстановлении читает пользователь контейнера.
+    with suppress(OSError):  # не все ФС поддерживают права доступа
+        partial.chmod(0o644)
+    try:
+        # В отличие от переименования, `link` не перезаписывает уже опубликованную копию.
+        os.link(partial, destination)
+    except FileExistsError:
+        raise
+    except OSError:
+        # ФС без жёстких ссылок (exFAT, SMB): переименование с проверкой, что имя свободно.
+        if destination.exists():
+            raise FileExistsError(destination) from None
+        os.replace(partial, destination)
 
 
 def main() -> None:
@@ -38,10 +55,7 @@ def main() -> None:
         with closing(sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True)) as src:
             with closing(sqlite3.connect(partial)) as dst:
                 src.backup(dst)
-        # `mkstemp` даёт 0600, а копию при восстановлении читает пользователь контейнера.
-        partial.chmod(0o644)
-        # В отличие от переименования, `link` не перезаписывает уже опубликованную копию.
-        os.link(partial, destination)
+        publish(partial, destination)
     finally:
         partial.unlink(missing_ok=True)
     print(destination)

@@ -92,6 +92,29 @@ describe('кампании', () => {
     expect(staleTimeOf(queryClient, queryKeys.campaign(3))).toBe(Infinity);
   });
 
+  it('useCampaign перечитывает карточку, пока публикация выполняется', async () => {
+    const running = makeStreamView({
+      push: {
+        status: 'pending',
+        outcome_unknown: false,
+        settling_until: null,
+        started_at: '2026-11-28T12:00:00Z',
+      },
+    });
+    let reads = 0;
+    server.use(
+      http.get('/api/campaigns/1', () => {
+        reads += 1;
+        return HttpResponse.json(makeCampaignView({ streams: [reads === 1 ? running : makeStreamView()] }));
+      }),
+    );
+    const { result } = renderApiHook(() => useCampaign(1));
+
+    await waitFor(() => expect(result.current.data?.streams[0].push).toBeNull(), { timeout: 4_000 });
+
+    expect(reads).toBe(2);
+  });
+
   it.each([Number.NaN, 0, -1, 1.5])('useCampaign(%s) не отправляет запрос', (id) => {
     const { result } = renderApiHook(() => useCampaign(id));
 

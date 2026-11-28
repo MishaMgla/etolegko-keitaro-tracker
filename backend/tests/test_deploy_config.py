@@ -193,7 +193,10 @@ def test_nginx_spa_fallback() -> None:
 def test_nginx_logs_without_query_string() -> None:
     text = _nginx_text()
     assert "log_format safe " in text
-    assert '"$request_method $uri $server_protocol"' in text
+    assert '"$request_method $request_path $server_protocol"' in text
+    assert '"~^(?<path>[^?]*)" $path;' in text
     assert "access_log /var/log/nginx/access.log safe;" in text
     assert "error_log /var/log/nginx/error.log crit;" in text
-    assert "$request_uri" not in text
+    # `$request_uri` с query участвует только в вычислении пути, в формат лога не попадает.
+    assert text.count("$request_uri") == 1
+    assert "map $request_uri $request_path {" in text

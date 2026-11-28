@@ -52,6 +52,7 @@ export async function applyStreamResult(
   );
   // Начатое раньше чтение карточки не должно перезаписать свежий поток старым.
   await queryClient.cancelQueries(filters);
+  const refetches: Promise<void>[] = [];
   for (const query of queryClient.getQueryCache().findAll(filters)) {
     // Пока шла мутация, карточка обновилась: её ответ может быть старее того, что уже на экране.
     const overtaken = versions?.get(query.queryHash) !== query.state.dataUpdateCount;
@@ -66,11 +67,13 @@ export async function applyStreamResult(
       );
     }
     if (overtaken || stale.has(query.queryHash)) {
-      void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true });
+      refetches.push(queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }));
     }
   }
   invalidateStreamDerived(queryClient, streamId);
   showNotices(notices);
+  // Мутация не считается завершённой, пока на экране может быть вид без её результата.
+  await Promise.all(refetches);
 }
 
 /**

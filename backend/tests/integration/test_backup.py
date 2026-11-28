@@ -78,6 +78,29 @@ def test_failed_backup_removes_partial_file(tmp_path: Path, monkeypatch: pytest.
     assert list(out.iterdir()) == []
 
 
+@pytest.mark.parametrize("existing", [False, True])
+def test_backup_publishes_without_hard_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing: bool
+) -> None:
+    script = Path(__file__).resolve().parents[3] / "scripts" / "backup.py"
+    publish = runpy.run_path(str(script))["publish"]
+
+    def no_links(*_args: object) -> None:
+        raise PermissionError("hard links are not supported")
+
+    monkeypatch.setattr(os, "link", no_links)
+    partial, destination = tmp_path / "copy.partial", tmp_path / "copy.db"
+    partial.write_text("new")
+    if existing:
+        destination.write_text("old")
+        with pytest.raises(FileExistsError):
+            publish(partial, destination)
+        assert destination.read_text() == "old"
+    else:
+        publish(partial, destination)
+        assert destination.read_text() == "new"
+
+
 async def test_backup_restores_running_app(
     app: FastAPI, client: httpx.AsyncClient, settings: Settings, tmp_path: Path
 ) -> None:

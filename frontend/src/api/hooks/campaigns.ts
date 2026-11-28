@@ -38,6 +38,9 @@ export function useRefreshCampaigns() {
   });
 }
 
+/** Пока публикация выполняется (в том числе начатая другой вкладкой), карточка перечитывается из нашей БД. */
+const RUNNING_PUSH_POLL_MS = 2_000;
+
 /**
  * `GET /api/campaigns/{id}`. Карточка меняется только нашими мутациями и Fetch, поэтому не устаревает.
  * Некорректный `id` (например, `NaN` из адреса) запрос не запускает.
@@ -47,6 +50,10 @@ export function useCampaign(id: number) {
     queryKey: queryKeys.campaign(id),
     queryFn: () => request<CampaignView>('GET', `/api/campaigns/${id}`),
     staleTime: Infinity,
+    refetchInterval: (query) =>
+      query.state.data?.streams.some((stream) => stream.push && !stream.push.outcome_unknown)
+        ? RUNNING_PUSH_POLL_MS
+        : false,
     enabled: Number.isInteger(id) && id > 0,
   });
 }
@@ -62,12 +69,13 @@ export function useFetchCampaign(id: number) {
     mutationFn: () => request<FetchResponse>('POST', `/api/campaigns/${id}/fetch`),
     onMutate: () => ({ version: queryClient.getQueryState(queryKey)?.dataUpdateCount }),
     onSuccess: async ({ campaign, notices }, _variables, started) => {
+      // Идущее или запрошенное перечитывание отмена и подстановка сняли бы: тогда запрашиваем его заново.
+      const before = queryClient.getQueryState(queryKey);
+      const stale = before ? before.isInvalidated || before.fetchStatus !== 'idle' : false;
       await queryClient.cancelQueries({ queryKey, exact: true });
-      if (queryClient.getQueryState(queryKey)?.dataUpdateCount === started?.version) {
-        queryClient.setQueryData(queryKey, campaign);
-      } else {
-        void queryClient.invalidateQueries({ queryKey, exact: true });
-      }
+      const overtaken = queryClient.getQueryState(queryKey)?.dataUpdateCount !== started?.version;
+      if (!overtaken) queryClient.setQueryData(queryKey, campaign);
+      if (overtaken || stale) void queryClient.invalidateQueries({ queryKey, exact: true });
       // Fetch мог изменить любой поток: истории, подсказки офферов и список кампаний устарели.
       for (const stream of campaign.streams) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.events(stream.id) });

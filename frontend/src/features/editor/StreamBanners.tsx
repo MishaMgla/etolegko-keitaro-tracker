@@ -49,6 +49,12 @@ export function StreamBanners({ stream }: { stream: StreamView }) {
           </Button>
         </Alert>
       )}
+      {stream.push && !until && !stream.push.outcome_unknown && (
+        <Alert>
+          <AlertTitle>Публикация выполняется</AlertTitle>
+          <span>Правки станут доступны, когда она закончится.</span>
+        </Alert>
+      )}
       {stream.push && (!!until || stream.push.outcome_unknown) && (
         <Alert>
           <AlertTitle>

@@ -110,7 +110,7 @@
 | status | TEXT | CHECK IN (`pending`,`confirmed`,`failed`,`conflict`) |
 | snapshot | JSON | NOT NULL — `{"offers":[{"offer_id","state","share"}], "removed":[offer_id], "pins":{offer_id: bool}, "pin_only": bool}` |
 | outcome_unknown | BOOLEAN | NOT NULL, default 0 |
-| ambiguous_at | UTCDateTime | NULL — время неоднозначного PUT (или обнаружения брошенной публикации); отсчёт `PUSH_SETTLE_SECONDS` |
+| ambiguous_at | UTCDateTime | NULL — время неоднозначного PUT (или обнаружения брошенной публикации); перед повтором — самое позднее время отправки (сейчас + таймаут клиента); отсчёт `PUSH_SETTLE_SECONDS` |
 | put_count | INTEGER | NOT NULL, default 0 — сколько PUT отправлено по этой попытке (для тестов «ровно один повтор») |
 | error_code | TEXT | NULL (`push_conflict`, `stream_deleted`, `offer_rejected`, `keitaro_unavailable`, …) |
 | error_detail | TEXT | NULL (санитизированный) |

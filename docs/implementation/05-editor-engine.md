@@ -199,14 +199,16 @@ async def recover(push):                                        # под уже 
     try: raw = await client.get_stream(stream_id)
     except KeitaroNotFound: return finish(push, "failed", "stream_deleted", mark_stream_deleted=True)
     except KeitaroError: mark(push, outcome_unknown=True); raise 409 push_outcome_unknown
-    if problems := check_raw(raw):                              # дубли / неизвестный state / schema ≠ landings
-        return finish(push, "conflict", flag_stream=problems) + 409 stream_readonly
+    problems = check_raw(raw)                                   # дубли / неверная форма / state / не landings
     if read_started_at < push.ambiguous_at + PUSH_SETTLE_SECONDS:        # отправленный PUT ещё может примениться
+        if problems: raise 409 push_settling(retry_after)
         if as_set(raw.offers) == as_set(push.snapshot.offers) and push.put_count <= 1: return await confirm(push)
         raise 409 push_settling(retry_after)
+    if problems:
+        return finish(push, "conflict", flag_stream=problems) + 409 stream_readonly
     if as_set(raw.offers) == as_set(push.snapshot.offers): return await confirm(push)
     if as_set(raw.offers) == as_set(base):
-        put_count += 1; ambiguous_at = now                                 # одной write_tx, до PUT
+        put_count += 1; ambiguous_at = now + KEITARO_TIMEOUT                # одной write_tx, до PUT
         await client.replace_stream_offers(stream_id, push.snapshot.offers)   # тот же снимок
         (ошибки этого PUT обрабатываются так же: неоднозначная → ambiguous_at = now, снова settle)
         return await confirm(push)
