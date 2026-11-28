@@ -108,3 +108,85 @@ async def test_abandoned_pending_goes_to_recovery(
     # Блокировка освобождена.
     async with campaign_locks.holding(CAMPAIGN_ID):
         pass
+
+
+# --- T1: проверки, снимок и «нечего публиковать» ---
+
+
+async def seed_draft(*rows: tuple[int, int, int]) -> None:
+    """Поток 5000 с активными офферами `(offer_id, доля в черновике, доля в базе)`."""
+    async with database.write_tx() as s:
+        await factories.make_stream(s)
+        for offer_id, share, base_share in rows:
+            await factories.make_binding(s, STREAM_ID, offer_id, share=share, base_share=base_share)
+
+
+async def assert_nothing_sent(keitaro_mock: KeitaroMock) -> None:
+    assert keitaro_mock.calls == []
+    assert await all_pushes_count() == 0
+    assert campaign_locks.in_flight_pushes == set()
+
+
+async def test_clean_draft_is_noop(keitaro_mock: KeitaroMock) -> None:
+    async with database.write_tx() as s:
+        await factories.make_stream_with_offers(s)
+
+    result = await publisher.push(STREAM_ID, False)
+
+    assert result == PushResult(STREAM_ID, "noop", [])
+    await assert_nothing_sent(keitaro_mock)
+
+
+@pytest.mark.parametrize("base_share", [50, 40], ids=["dirty", "white"])
+async def test_share_sum_90_is_rejected(keitaro_mock: KeitaroMock, base_share: int) -> None:
+    await seed_draft((18001, 50, 50), (18002, 40, base_share))
+
+    error = await domain_error()
+
+    assert (error.code, error.http_status) == ("invalid_share_sum", 422)
+    assert error.context == {"active_share_sum": 90}
+    await assert_nothing_sent(keitaro_mock)
+
+
+async def test_empty_stream_requires_confirmation(keitaro_mock: KeitaroMock) -> None:
+    async with database.write_tx() as s:
+        await factories.make_stream(s)
+        await factories.make_binding(s, STREAM_ID, 18001, status="removed")
+
+    error = await domain_error()
+
+    assert (error.code, error.http_status) == ("empty_push_not_confirmed", 422)
+    await assert_nothing_sent(keitaro_mock)
+
+
+@pytest.mark.parametrize(
+    ("stream_fields", "code", "reason"),
+    [
+        ({"schema": "redirect"}, "not_offer_stream", None),
+        ({"deleted_in_keitaro": True}, "stream_readonly", "deleted_in_keitaro"),
+        ({"has_duplicates": True}, "stream_readonly", "has_duplicates"),
+        ({"invalid_remote_state": True}, "stream_readonly", "invalid_remote_state"),
+    ],
+)
+async def test_uneditable_stream_is_not_published(
+    keitaro_mock: KeitaroMock, stream_fields: dict[str, object], code: str, reason: str | None
+) -> None:
+    async with database.write_tx() as s:
+        await factories.make_stream(s, **stream_fields)
+
+    error = await domain_error()
+
+    assert (error.code, error.http_status) == (code, 409)
+    assert error.context.get("reason") == reason
+    await assert_nothing_sent(keitaro_mock)
+
+
+async def test_deleted_campaign_is_not_published(keitaro_mock: KeitaroMock) -> None:
+    async with database.write_tx() as s:
+        await factories.make_campaign(s, deleted_in_keitaro=True)
+        await factories.make_stream(s)
+
+    error = await domain_error()
+
+    assert error.context == {"reason": "campaign_deleted"}
+    await assert_nothing_sent(keitaro_mock)
