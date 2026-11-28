@@ -553,14 +553,20 @@ def test_parse_remote_empty() -> None:
         pytest.param(
             _raw(_row(1, "weird", 50, binding_id=10), _row(2, share=50, binding_id=11)),
             ["invalid_state"],
-            [RemoteOffer(1, "disabled", 50, 10), RemoteOffer(2, "active", 50, 11)],
-            id="unknown-state-kept-read-only",
+            [RemoteOffer(2, "active", 50, 11)],
+            id="unknown-state-dropped",
         ),
         pytest.param(
             _raw({"id": 10, "offer_id": 1, "share": 100}),
             ["invalid_state"],
-            [RemoteOffer(1, "disabled", 100, 10)],
+            [],
             id="missing-state",
+        ),
+        pytest.param(
+            _raw(_row(1, "weird", binding_id=10), _row(1, binding_id=11)),
+            ["duplicates", "invalid_state"],
+            [],
+            id="invalid-first-duplicate-not-replaced-by-later-row",
         ),
         pytest.param(_raw(schema="redirect"), ["not_landings"], [], id="not-landings"),
         pytest.param(
@@ -584,6 +590,29 @@ def test_parse_remote_problems(
 
     assert problems == expected_problems
     assert offers == expected_offers
+
+
+def test_invalid_state_response_keeps_local_remove() -> None:
+    """Регрессия: ответ с неизвестным `state` не должен отменить локальный Remove и снять pin."""
+    local = [
+        _binding(A, ("removed", 0, False), ("active", 50, True)),
+        _binding(B, ("active", 100, False), ("active", 50, False)),
+    ]
+    snapshot = list(local)
+
+    offers, problems = parse_remote(_raw(_row(A, "weird", 50), _row(B, share=50, binding_id=2)))
+
+    assert problems == ["invalid_state"]
+    assert [offer.offer_id for offer in offers] == [B]
+    # Проблемы есть — вызывающий не сливает: черновик и база (включая pin) остаются как были.
+    assert local == snapshot
+
+    offers, problems = parse_remote(_raw(_row(A, share=50), _row(B, share=50, binding_id=2)))
+    assert problems == []
+    a = _by_id(_merge(local, offers))[A]
+
+    assert _draft(a) == ("removed", 0, False)
+    assert _base(a) == ("active", 50, True)
 
 
 def test_parse_remote_does_not_mutate_input() -> None:

@@ -61,24 +61,31 @@ class RawStream:
 def parse_remote(raw: RawStream) -> tuple[list[RemoteOffer], list[str]]:
     """Офферы и проблемы потока: `duplicates`, `invalid_state`, `not_landings`.
 
-    Каждая проблема перечисляется один раз. Из повторов одного `offer_id` остаётся первая строка.
-    Строка с неизвестным `state` не выбрасывается (иначе слияние сочло бы оффер удалённым в Keitaro),
-    а возвращается как `disabled`: только чтение, доля как в Keitaro. Поток при этом проблемный.
+    Каждая проблема перечисляется один раз. Из повторов одного `offer_id` учитывается только первая строка.
+    Строка с неизвестным (или отсутствующим) `state` в результат не попадает: состояние за Keitaro
+    не додумывается.
+
+    Контракт для вызывающего: если список проблем не пуст, офферы неполны или неоднозначны и `merge`
+    для этого потока **не вызывается** — поток помечается проблемным, а оба локальных слоя (черновик
+    и база) остаются нетронутыми до корректного ответа. Иначе отсутствующая в результате строка
+    выглядела бы как удалённый в Keitaro оффер.
     """
     offers: dict[int, RemoteOffer] = {}
+    seen: set[int] = set()
     duplicated = False
     invalid_state = False
     for row in raw.offers:
-        state: Literal["active", "disabled"] = "active" if row.get("state") == "active" else "disabled"
-        if row.get("state") not in _REMOTE_STATES:
-            invalid_state = True
         offer_id = row["offer_id"]
-        if offer_id in offers:
-            duplicated = True
-            continue
-        offers[offer_id] = RemoteOffer(
-            offer_id=offer_id, state=state, share=row["share"], binding_id=row["id"]
-        )
+        state = row.get("state")
+        first = offer_id not in seen
+        seen.add(offer_id)
+        duplicated = duplicated or not first
+        if state not in _REMOTE_STATES:
+            invalid_state = True
+        elif first:
+            offers[offer_id] = RemoteOffer(
+                offer_id=offer_id, state=state, share=row["share"], binding_id=row["id"]
+            )
     found = (
         ("duplicates", duplicated),
         ("invalid_state", invalid_state),
@@ -94,6 +101,10 @@ def merge(
     normalize_pending: bool,
 ) -> MergeResult:
     """Слить локальные привязки с состоянием Keitaro (шаги 1–4 «Fetch (слияние)» из features.md).
+
+    `remote` — результат `parse_remote` **без проблем**. Если `parse_remote` вернул непустой список
+    проблем, `merge` для этого потока не вызывается: поток помечается проблемным, черновик и база
+    остаются нетронутыми до корректного ответа.
 
     Доли не пересчитываются: при `needs_recompute=True` вызывающий сервис применяет `shares.recompute`
     (у активных строк черновика остаются прежние доли), иначе доли черновика уже равны базе.
