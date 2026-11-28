@@ -1,6 +1,7 @@
 """Каталог: кэш офферов в БД и справочники Keitaro в памяти процесса."""
 
 import asyncio
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -10,12 +11,12 @@ from sqlalchemy.dialects.sqlite import insert
 
 from app import clock, db, errors
 from app import logging as app_logging
-from app.api.schemas import CatalogResponse, OfferItem, OffersStatus
+from app.api.schemas import CatalogDefaults, CatalogItem, CatalogResponse, OfferItem, OffersStatus
 from app.config import get_settings
 from app.keitaro import provider
 from app.keitaro.client import KeitaroClient
 from app.keitaro.errors import KeitaroError
-from app.keitaro.schemas import KOffer
+from app.keitaro.schemas import KDomain, KGroup, KOffer, KTrafficSource
 from app.models import Offer, StreamOffer
 from app.queries import get_meta, set_meta
 from app.services import background
@@ -25,6 +26,8 @@ _logger = app_logging.get_logger(__name__)
 _SYNCED_AT_KEY = "offers_synced_at"
 # Наибольшее целое SQLite: число больше него драйвер не принимает.
 _MAX_SQLITE_INT = 2**63 - 1
+# Элемент справочника с этим именем выбирается по умолчанию, если элементов несколько (CAT-3).
+_DEFAULT_ITEM_NAME = "FORTESTS"
 
 
 @dataclass
@@ -36,6 +39,9 @@ class _Memory:
     offers_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # Текст ошибки последнего обновления офферов; удачное обновление его снимает.
     last_error: str | None = None
+    references_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # Справочники и время их чтения из Keitaro.
+    references: tuple[datetime, CatalogResponse] | None = None
 
 
 _memory: _Memory | None = None
@@ -121,10 +127,11 @@ async def ensure_offers_fresh() -> None:
 
 async def _is_fresh() -> bool:
     count, synced_at = await _cache_state()
-    if count == 0 or synced_at is None:
-        return False
-    ttl = timedelta(seconds=get_settings().offers_cache_ttl_seconds)
-    return clock.now() - synced_at < ttl
+    return count > 0 and synced_at is not None and _within_ttl(synced_at)
+
+
+def _within_ttl(loaded_at: datetime) -> bool:
+    return clock.now() - loaded_at < timedelta(seconds=get_settings().offers_cache_ttl_seconds)
 
 
 def warmup_in_background(app: FastAPI) -> None:
@@ -193,8 +200,48 @@ async def _cache_state() -> tuple[int, datetime | None]:
 
 
 async def catalog_with_defaults() -> CatalogResponse:
-    """Справочники Keitaro и значения по умолчанию для новой кампании."""
-    raise NotImplementedError
+    """Справочники Keitaro и значения по умолчанию для новой кампании.
+
+    Справочники живут в памяти процесса `OFFERS_CACHE_TTL_SECONDS`; неудачное чтение не кэшируется.
+    """
+    memory = _current_memory()
+    async with memory.references_lock:
+        if memory.references is None or not _within_ttl(memory.references[0]):
+            response = await _load_references(memory.client)
+            memory.references = (clock.now(), response)
+        # Копия: изменения вызывающего не должны попасть в кэш.
+        return memory.references[1].model_copy(deep=True)
+
+
+async def _load_references(client: KeitaroClient) -> CatalogResponse:
+    try:
+        domains = _catalog_items(await client.list_domains())
+        groups = _catalog_items(await client.list_groups())
+        traffic_sources = _catalog_items(await client.list_traffic_sources())
+    except KeitaroError as error:
+        raise _domain_error(error) from error
+    return CatalogResponse(
+        domains=domains,
+        groups=groups,
+        traffic_sources=traffic_sources,
+        defaults=CatalogDefaults(
+            domain_id=_default_id(domains),
+            group_id=_default_id(groups),
+            traffic_source_id=_default_id(traffic_sources),
+        ),
+    )
+
+
+def _catalog_items(rows: Sequence[KDomain | KGroup | KTrafficSource]) -> list[CatalogItem]:
+    return [CatalogItem(id=row.id, name=row.name) for row in rows]
+
+
+def _default_id(items: list[CatalogItem]) -> int | None:
+    """Единственный элемент или единственный с именем `FORTESTS`; при неоднозначности — None."""
+    if len(items) == 1:
+        return items[0].id
+    named = [item for item in items if item.name == _DEFAULT_ITEM_NAME]
+    return named[0].id if len(named) == 1 else None
 
 
 def clear_cache() -> None:

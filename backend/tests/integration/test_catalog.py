@@ -430,3 +430,127 @@ async def test_startup_warmup_failure_is_only_logged(
     assert (status.count, status.synced_at) == (0, None)
     assert status.last_error is not None
     assert [event["log_level"] for event in logs if event["event"] == "catalog_warmup_failed"] == ["warning"]
+
+
+# --- Справочники ---
+
+REFERENCE_PATHS = ("/domains", "/groups", "/traffic_sources")
+
+
+def mock_references(mock: KeitaroMock, **overrides: list[dict[str, Any]]) -> None:
+    """Три справочника: из фикстур или переданные именованным аргументом (`domains=[...]`)."""
+    for path in REFERENCE_PATHS:
+        name = path.removeprefix("/")
+        mock.get(path).respond(json=overrides.get(name, load_fixture(f"{name}.json")))
+
+
+def named(*names: str) -> list[dict[str, Any]]:
+    return [{"id": index, "name": name} for index, name in enumerate(names, start=1)]
+
+
+async def test_catalog_returns_references_with_defaults(keitaro: KeitaroMock) -> None:
+    mock_references(keitaro)
+
+    response = await catalog.catalog_with_defaults()
+
+    assert response.model_dump() == {
+        "domains": [{"id": 1813, "name": "kt-emulator.test"}],
+        "groups": [{"id": 10332, "name": "FORTESTS"}],
+        "traffic_sources": [{"id": 836, "name": "FORTESTS"}],
+        "defaults": {"domain_id": 1813, "group_id": 10332, "traffic_source_id": 836},
+    }
+    [groups_request] = [request for request in keitaro.requests if request.url.path.endswith("/groups")]
+    assert groups_request.url.params["type"] == "campaigns"
+
+
+@pytest.mark.parametrize(
+    ("items", "default"),
+    [
+        (named("Only"), 1),
+        (named("Other", "FORTESTS", "Third"), 2),
+        (named("Other", "Third"), None),
+        (named("FORTESTS", "FORTESTS"), None),
+        (named("fortests", "Third"), None),
+        ([], None),
+    ],
+)
+async def test_catalog_default_choice(
+    keitaro: KeitaroMock, items: list[dict[str, Any]], default: int | None
+) -> None:
+    mock_references(keitaro, domains=items, groups=items, traffic_sources=items)
+
+    defaults = (await catalog.catalog_with_defaults()).defaults
+
+    assert (defaults.domain_id, defaults.group_id, defaults.traffic_source_id) == (default,) * 3
+
+
+async def test_catalog_references_cached_within_ttl(
+    keitaro: KeitaroMock, settings: Settings, clock: ManualClock
+) -> None:
+    mock_references(keitaro)
+    once = [("GET", path) for path in REFERENCE_PATHS]
+
+    first = await catalog.catalog_with_defaults()
+    # Изменения вызывающего не портят кэш.
+    first.domains.clear()
+    second = await catalog.catalog_with_defaults()
+    clock.advance(settings.offers_cache_ttl_seconds - 1)
+    third = await catalog.catalog_with_defaults()
+
+    assert keitaro.calls == once
+    assert second == third
+    assert [item.id for item in second.domains] == [1813]
+
+    clock.advance(2)
+    await catalog.catalog_with_defaults()
+
+    assert keitaro.calls == once * 2
+
+
+async def test_catalog_concurrent_requests_load_once(keitaro: KeitaroMock) -> None:
+    mock_references(keitaro)
+
+    await asyncio.gather(*(catalog.catalog_with_defaults() for _ in range(3)))
+
+    assert sorted(keitaro.calls) == sorted(("GET", path) for path in REFERENCE_PATHS)
+
+
+async def test_clear_cache_forgets_references(keitaro: KeitaroMock) -> None:
+    mock_references(keitaro)
+    await catalog.catalog_with_defaults()
+
+    catalog.clear_cache()
+    await catalog.catalog_with_defaults()
+
+    assert len(keitaro.calls) == 2 * len(REFERENCE_PATHS)
+
+
+async def test_new_keitaro_client_does_not_see_old_references(
+    keitaro: KeitaroMock, settings: Settings
+) -> None:
+    mock_references(keitaro)
+    await catalog.catalog_with_defaults()
+    replacement = KeitaroClient(settings.keitaro_base_url, "another-key-123", 10)
+    provider.set_client(replacement)
+    try:
+        await catalog.catalog_with_defaults()
+    finally:
+        await replacement.aclose()
+
+    assert len(keitaro.calls) == 2 * len(REFERENCE_PATHS)
+
+
+@pytest.mark.parametrize("failing", REFERENCE_PATHS)
+async def test_catalog_error_is_not_cached(keitaro: KeitaroMock, failing: str) -> None:
+    mock_references(keitaro)
+    route = keitaro.get(failing)
+    route.respond(500, json={"error": "boom"})
+
+    with pytest.raises(DomainError) as caught:
+        await catalog.catalog_with_defaults()
+    assert (caught.value.code, caught.value.http_status) == ("keitaro_error", 502)
+
+    route.respond(json=load_fixture(f"{failing.removeprefix('/')}.json"))
+    response = await catalog.catalog_with_defaults()
+
+    assert response.defaults.domain_id == 1813

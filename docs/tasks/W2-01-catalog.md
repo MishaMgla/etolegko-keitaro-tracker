@@ -44,7 +44,7 @@ backend/tests/api/test_catalog_api.py
 - [x] 1. `refresh_offers`: HTTP вне транзакции → одна `write_tx`: upsert + удаление отсутствующих + `meta.offers_synced_at`; ошибка HTTP → кэш не тронут, 502.
 - [x] 2. `ensure_offers_fresh` по TTL, `warmup_in_background` (задача в фоне при старте, ошибки только в лог).
 - [x] 3. `search_offers` — SQL: точный ID → префикс `name_lc` → подстрока → код страны (`json_each`); внутри — по ID; исключение `stream_offers` потока до `LIMIT`.
-- [ ] 4. `catalog_with_defaults`: справочники из Keitaro с кэшем в памяти на TTL; выбор по умолчанию (единственный / `FORTESTS` / пусто).
+- [x] 4. `catalog_with_defaults`: справочники из Keitaro с кэшем в памяти на TTL; выбор по умолчанию (единственный / `FORTESTS` / пусто).
 - [ ] 5. Роутеры, тесты, `verify`.
 
 ## Тесты
@@ -84,3 +84,4 @@ _(пусто)_
 - итерация 1: пункт 1 — `refresh_offers`, `offers_status`, `clear_cache`, тесты обновления кэша; дальше пункт 2.
 - итерация 1: пункт 2 — `ensure_offers_fresh` (TTL или пустой кэш) и `warmup_in_background`; дальше пункт 3.
 - итерация 1: пункт 3 — SQL-поиск с ранжированием и исключением привязок потока до лимита; дальше пункт 4.
+- итерация 1: пункт 4 — `catalog_with_defaults` с кэшем в памяти на TTL и выбором по умолчанию; дальше пункт 5.
