@@ -1,14 +1,37 @@
 """Служебные эндпоинты e2e: подключаются только при `E2E_MODE=true`."""
 
-from fastapi import Response
+import asyncio
+from pathlib import Path
 
-from app.api.deps import api_router, error_responses, stub
+from alembic import command
+from alembic.config import Config
+from fastapi import Request, Response
+
+from app import db
+from app.api.deps import api_router, error_responses
+from app.locks import campaign_locks
+from app.services import background, catalog, system
 
 router = api_router(tags=["testing"])
 
 
 @router.post("/api/__test__/reset", status_code=204, response_class=Response, responses=error_responses(403))
-@stub
-async def reset_state() -> None:
+async def reset_state(request: Request) -> None:
     """Сбросить БД и кэши перед e2e-тестом."""
-    raise NotImplementedError
+    settings = request.app.state.settings
+    await background.cancel_all(request.app)
+    await db.dispose_db()
+    for suffix in ("", "-wal", "-shm"):
+        settings.db_path.with_name(settings.db_path.name + suffix).unlink(missing_ok=True)
+    await db.init_db(settings)
+    config = Config(Path(__file__).resolve().parents[2] / "alembic.ini")
+    await asyncio.to_thread(command.upgrade, config, "head")
+    await db.check_meta(settings)
+    catalog.clear_cache()
+    campaign_locks._locks.clear()
+    campaign_locks._waiting.clear()
+    campaign_locks.in_flight_pushes.clear()
+    if hasattr(request.app.state, "client_logs_limiter"):
+        del request.app.state.client_logs_limiter
+    await catalog.refresh_offers()
+    system.start_retention_task(request.app)

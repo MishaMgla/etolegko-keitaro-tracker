@@ -1,8 +1,8 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from '../fixtures';
 
-// Пропущен до появления стека: включит W3-06 (инфраструктура e2e, карточка W3-07).
-test.skip('главная страница открывается', async ({ page }) => {
+test('главная открывается с профилем fake и журнал fake доступен', async ({ page, fake }) => {
   await page.goto('/');
-
   await expect(page.locator('#root')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Профиль: fake' })).toBeVisible();
+  expect(Array.isArray(await fake.calls())).toBe(true);
 });

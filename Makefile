@@ -30,9 +30,12 @@ test:
 	cd fake_keitaro && $(UV_RUN) pytest
 	cd frontend && npm run test
 
-# Подъём стека с профилем fake добавит задача инфраструктуры e2e.
 e2e:
-	cd e2e && npx --no-install playwright test $(if $(E2E_GREP),--grep "$(E2E_GREP)")
+	@export COMPOSE_PROJECT_NAME=ktt-e2e APP_PORT=18080 E2E_BASE_URL=http://127.0.0.1:18080; \
+	compose=(docker compose --env-file /dev/null -f docker-compose.yml -f docker-compose.e2e.yml --profile fake); \
+	trap '"$${compose[@]}" down -v' EXIT; \
+	"$${compose[@]}" up -d --build --wait && \
+	(cd e2e && npx --no-install playwright test $(if $(E2E_GREP),--grep "$(E2E_GREP)"))
 
 lint:
 	cd backend && $(UV_RUN) ruff check . && $(UV_RUN) ruff format --check . && $(UV_RUN) mypy app tests
