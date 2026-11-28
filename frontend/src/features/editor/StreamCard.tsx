@@ -15,6 +15,7 @@ import { AddOfferControl } from './AddOfferControl';
 import { OfferRow } from './OfferRow';
 import { HistorySheet } from './HistorySheet';
 import { OfferActions } from './OfferActions';
+import { PushBar } from './PushBar';
 
 export interface StreamCardProps {
   stream: StreamView;
@@ -89,7 +90,7 @@ export function StreamCard({ stream, actionsSlot, bannersSlot, footerSlot }: Str
   const historyRef = useRef<HTMLButtonElement>(null);
   const action = useStreamAction(stream.id);
   const busy = useIsMutating({ mutationKey: mutationKeys.stream(stream.id) }) > 0;
-  const run = (type: 'normalize' | 'cancel') =>
+  const run = (type: 'normalize') =>
     action.mutate({ type }, { onError: (error) => showApiError(error, 'Не удалось изменить поток.') });
   // Жёлтым бывает только офферный поток: остальные не редактируются.
   const dirty = stream.is_offer_stream && stream.dirty;
@@ -100,7 +101,7 @@ export function StreamCard({ stream, actionsSlot, bannersSlot, footerSlot }: Str
       role="region"
       aria-labelledby={titleId}
       data-stream-id={stream.id}
-      className={cn(dirty && 'bg-yellow-50 ring-yellow-500')}
+      className={cn('max-sm:overflow-visible', dirty && 'bg-yellow-50 ring-yellow-500')}
     >
       <CardContent className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -130,14 +131,6 @@ export function StreamCard({ stream, actionsSlot, bannersSlot, footerSlot }: Str
               </Button>
             )}
             <Button
-              type="button"
-              variant="outline"
-              disabled={!stream.dirty || busy || !!stream.readonly_reason}
-              onClick={() => run('cancel')}
-            >
-              Отменить
-            </Button>
-            <Button
               ref={historyRef}
               type="button"
               variant="outline"
@@ -159,6 +152,7 @@ export function StreamCard({ stream, actionsSlot, bannersSlot, footerSlot }: Str
         {stream.is_offer_stream && (
           <AddOfferControl streamId={stream.id} disabled={!!stream.readonly_reason} />
         )}
+        {stream.is_offer_stream && <PushBar stream={stream} />}
         {footerSlot}
       </CardContent>
     </Card>
