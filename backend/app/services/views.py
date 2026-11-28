@@ -53,7 +53,24 @@ async def stream_view(session: AsyncSession, stream_id: int) -> StreamView:
 
 
 async def campaign_view(session: AsyncSession, campaign_id: int) -> CampaignView:
-    raise NotImplementedError
+    """Кампания со всеми потоками по `position`; нет локально — 404 `campaign_not_found`."""
+    running = frozenset(campaign_locks.in_flight_pushes)
+    campaign = await queries.load_campaign(session, campaign_id)
+    if campaign is None:
+        raise errors.campaign_not_found(campaign_id)
+    # Потоки, удалённые в Keitaro, тоже показываются — только для чтения.
+    streams = await queries.load_streams(session, campaign_id)
+    return CampaignView(
+        id=campaign.id,
+        name=campaign.name,
+        alias=campaign.alias,
+        url=campaign.url,
+        created_via_wrapper=campaign.created_via_wrapper,
+        synced=campaign.synced,
+        deleted_in_keitaro=campaign.deleted_in_keitaro,
+        fetched_at=campaign.fetched_at,
+        streams=[await _build_stream(session, campaign, stream, running) for stream in streams],
+    )
 
 
 async def _build_stream(

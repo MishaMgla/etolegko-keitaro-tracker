@@ -4,10 +4,12 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import ORMExecuteState
 
 from app import errors, queries
-from app.api.schemas import LastPushError, OfferRowChanged, StreamView
+from app.api.schemas import CampaignView, LastPushError, OfferRowChanged, StreamView
 from app.config import Settings, override_settings
 from app.db import read_session, write_tx
 from app.errors import DomainError
@@ -24,6 +26,7 @@ from tests.factories import (
     make_stream_with_offers,
 )
 from tests.helpers import ManualClock
+from tests.keitaro_mock import KeitaroMock
 
 STREAM_ID = 5000
 
@@ -482,3 +485,109 @@ async def test_error_without_stored_detail_gets_readable_text(
 
     assert error is not None
     assert (error.code, error.detail) == (code, detail)
+
+
+# --- Кампания ---
+
+
+async def _campaign_view(campaign_id: int = 1000) -> CampaignView:
+    async with read_session() as s:
+        return await views.campaign_view(s, campaign_id)
+
+
+async def test_campaign_view_carries_campaign_fields(clock: ManualClock) -> None:
+    async with write_tx() as s:
+        await make_campaign(s, name="Detoxin CL", created_via_wrapper=True)
+
+    view = await _campaign_view()
+
+    assert view.model_dump() == {
+        "id": 1000,
+        "name": "Detoxin CL",
+        "alias": "000003e8",
+        "url": "https://kt-emulator.test/000003e8",
+        "created_via_wrapper": True,
+        "synced": True,
+        "deleted_in_keitaro": False,
+        "fetched_at": clock.now,
+        "streams": [],
+    }
+
+
+async def test_campaign_view_of_unsynced_campaign_without_url() -> None:
+    async with write_tx() as s:
+        await make_campaign(s, synced=False, domain_url=None)
+
+    view = await _campaign_view()
+
+    assert (view.synced, view.fetched_at, view.url) == (False, None, None)
+
+
+async def test_campaign_streams_follow_position_and_match_stream_views() -> None:
+    async with write_tx() as s:
+        await make_stream_with_offers(s, id=5000, position=2)
+        await make_stream(s, id=5001, position=1, schema="redirect")
+        await make_stream(s, id=5002, position=3, deleted_in_keitaro=True)
+        await make_pending_push(s, 5000)
+        await make_stream(s, id=6000, campaign_id=2000)
+
+    view = await _campaign_view()
+
+    assert [stream.id for stream in view.streams] == [5001, 5000, 5002]
+    assert view.streams == [await _view(stream_id) for stream_id in (5001, 5000, 5002)]
+    assert view.streams[2].readonly_reason == "deleted_in_keitaro"
+
+
+async def test_deleted_campaign_makes_every_stream_readonly() -> None:
+    async with write_tx() as s:
+        await make_campaign(s, deleted_in_keitaro=True)
+        await make_stream(s, id=5000, position=1, schema="redirect")
+        await make_stream_with_offers(s, id=5001)
+
+    view = await _campaign_view()
+
+    assert view.deleted_in_keitaro is True
+    assert [stream.readonly_reason for stream in view.streams] == ["campaign_deleted"] * 2
+
+
+async def test_campaign_view_tells_running_push_from_abandoned() -> None:
+    async with write_tx() as s:
+        await make_stream_with_offers(s, id=5000, position=1)
+        await make_stream_with_offers(s, id=5001, position=2)
+        running = await make_pending_push(s, 5000)
+        await make_pending_push(s, 5001)
+    campaign_locks.in_flight_pushes.add(running.id)
+
+    view = await _campaign_view()
+
+    assert [stream.push and stream.push.outcome_unknown for stream in view.streams] == [False, True]
+
+
+async def test_unknown_campaign_is_not_found() -> None:
+    with pytest.raises(DomainError) as caught:
+        await _campaign_view(404)
+
+    assert (caught.value.code, caught.value.http_status) == ("campaign_not_found", 404)
+
+
+# --- Только чтение БД ---
+
+
+async def test_views_do_not_write_to_database_or_call_keitaro(keitaro_mock: KeitaroMock) -> None:
+    async with write_tx() as s:
+        await make_stream_with_offers(s)
+        await make_pending_push(s, STREAM_ID)
+    statements: list[str] = []
+
+    async with read_session() as s:
+
+        @event.listens_for(s.sync_session, "do_orm_execute")
+        def record(state: ORMExecuteState) -> None:
+            statements.append("select" if state.is_select else "write")
+
+        await views.campaign_view(s, 1000)
+        await views.stream_view(s, STREAM_ID)
+        assert not (s.new or s.dirty or s.deleted)
+
+    assert set(statements) == {"select"}
+    assert keitaro_mock.calls == []
