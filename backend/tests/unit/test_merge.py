@@ -624,3 +624,20 @@ def test_parse_remote_does_not_mutate_input() -> None:
 
     assert raw.offers is rows
     assert rows == expected
+
+
+def test_parse_remote_invalid_shape_flags_problem_without_crash() -> None:
+    raw = RawStream(
+        stream_id=1,
+        schema="landings",
+        offers=[
+            None,
+            {"offer_id": 1, "state": "active"},
+            {"offer_id": "x", "id": 2, "state": "active", "share": 10},
+            {"offer_id": 3, "id": 3, "state": "active", "share": 101},
+            {"offer_id": 4, "id": 4, "state": "active", "share": 50},
+        ],
+    )
+    remote, problems = parse_remote(raw)
+    assert "invalid_shape" in problems
+    assert [r.offer_id for r in remote] == [4]

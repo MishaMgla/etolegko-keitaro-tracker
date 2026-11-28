@@ -50,7 +50,7 @@ class RawStream:
 
     stream_id: int
     schema: str
-    offers: list[dict[str, Any]]  # как пришли: возможны дубли, неизвестные state
+    offers: list[Any]  # как пришли: возможны дубли, неизвестные state, не-объекты
     # Метаданные для строки `streams` (`sync.apply_remote_streams`); чистым функциям не нужны.
     name: str = ""
     position: int = 0
@@ -74,7 +74,11 @@ def parse_remote(raw: RawStream) -> tuple[list[RemoteOffer], list[str]]:
     seen: set[int] = set()
     duplicated = False
     invalid_state = False
+    invalid_shape = False
     for row in raw.offers:
+        if not _valid_shape(row):
+            invalid_shape = True
+            continue
         offer_id = row["offer_id"]
         state = row.get("state")
         first = offer_id not in seen
@@ -89,9 +93,27 @@ def parse_remote(raw: RawStream) -> tuple[list[RemoteOffer], list[str]]:
     found = (
         ("duplicates", duplicated),
         ("invalid_state", invalid_state),
+        ("invalid_shape", invalid_shape),
         ("not_landings", raw.schema != "landings"),
     )
     return list(offers.values()), [problem for problem, present in found if present]
+
+
+def _valid_shape(row: object) -> bool:
+    """Строка сырого ответа — объект с целыми offer_id/id и долей 0..100 (state проверяется отдельно)."""
+    if not isinstance(row, Mapping):
+        return False
+
+    def is_int(v: object) -> bool:
+        return isinstance(v, int) and not isinstance(v, bool)
+
+    share = row.get("share")
+    return (
+        is_int(row.get("offer_id"))
+        and is_int(row.get("id"))
+        and is_int(share)
+        and 0 <= share <= 100  # type: ignore[operator]
+    )
 
 
 def merge(
