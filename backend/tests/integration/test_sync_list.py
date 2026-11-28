@@ -260,6 +260,7 @@ async def test_late_list_response_does_not_overwrite_newer_result(
 
     assert late == newer
     assert {item.id: (item.name, item.deleted_in_keitaro) for item in late.items} == {
-        1000: ("Campaign 1000", True), 1001: ("Новое имя", False)
+        1000: ("Campaign 1000", True),
+        1001: ("Новое имя", False),
     }
     assert late.listed_at == clock.now

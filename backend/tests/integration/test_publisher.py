@@ -897,11 +897,14 @@ async def test_no_transaction_is_open_during_get(keitaro_mock: KeitaroMock) -> N
         assert await count_rows(s, StreamOffer, stream_id=5001) == 1
 
 
-@pytest.mark.parametrize("payload", [
-    stream_payload(offers=[(18001, "weird", 50)]),
-    stream_payload(offers=BASE),
-    stream_payload(id=5001, offers=DRAFT),
-])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        stream_payload(offers=[(18001, "weird", 50)]),
+        stream_payload(offers=BASE),
+        stream_payload(id=5001, offers=DRAFT),
+    ],
+)
 async def test_invalid_put_response_is_ambiguous(
     keitaro_mock: KeitaroMock, recover_calls: list[int], clock: ManualClock, payload: dict[str, Any]
 ) -> None:

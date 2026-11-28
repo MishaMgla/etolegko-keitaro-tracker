@@ -687,7 +687,8 @@ async def test_fetch_invalid_row_does_not_block_other_stream(keitaro_mock: Keita
     broken = stream_payload(STREAM_ID, CAMPAIGN_ID)
     broken["offers"] = [None]
     mock_list_streams(
-        keitaro_mock, CAMPAIGN_ID,
+        keitaro_mock,
+        CAMPAIGN_ID,
         [broken, stream_payload(5001, CAMPAIGN_ID, offers=[(C, "active", 80)])],
     )
 
@@ -794,7 +795,9 @@ async def test_fetch_failure_keeps_data(
     if campaign is not None:
         assert campaign_before is not None and stream_before is not None
         assert (campaign.synced, campaign.fetched_at, campaign.deleted_in_keitaro) == (
-            campaign_before.synced, campaign_before.fetched_at, campaign_before.deleted_in_keitaro
+            campaign_before.synced,
+            campaign_before.fetched_at,
+            campaign_before.deleted_in_keitaro,
         )
         stream = await get_stream()
         assert {c.name: getattr(stream, c.name) for c in Stream.__table__.columns} == {

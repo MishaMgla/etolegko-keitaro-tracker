@@ -49,7 +49,7 @@ frontend/src/lib/sentry.test.ts
 ```bash verify
 (cd backend && uv run pytest tests/integration/test_sentry.py -q)
 (cd frontend && npx vitest run src/lib/sentry.test.ts)
-(cd backend && uv run ruff check app tests && uv run mypy app tests)
+(cd backend && uv run ruff check app tests && uv run ruff format --check app tests && uv run mypy app tests)
 (cd frontend && npx tsc --noEmit)
 ```
 
