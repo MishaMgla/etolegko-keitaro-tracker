@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | review |
 | Волна | 3 |
 | Сложность | S |
 | Требования PRD | OBS-11, OBS-4 (санитайзер в Sentry) |
@@ -35,9 +35,9 @@ frontend/src/lib/sentry.test.ts
 
 ## План
 
-- [ ] 1. Бэкенд: `sentry_sdk.init(dsn, integrations=[FastApiIntegration()], before_send=sanitize_event, traces_sample_rate=0)`; тег `request_id` из contextvars.
-- [ ] 2. Фронт: `@sentry/react` init по `import.meta.env.VITE_SENTRY_DSN`; `beforeSend` вырезает query у URL; тег `request_id` последнего запроса.
-- [ ] 3. Тесты, `verify`.
+- [x] 1. Бэкенд: `sentry_sdk.init(dsn, integrations=[FastApiIntegration()], before_send=sanitize_event, traces_sample_rate=0)`; тег `request_id` из contextvars.
+- [x] 2. Фронт: `@sentry/react` init по `import.meta.env.VITE_SENTRY_DSN`; `beforeSend` вырезает query у URL; тег `request_id` последнего запроса.
+- [x] 3. Тесты, `verify`.
 
 ## Тесты
 
@@ -55,10 +55,10 @@ frontend/src/lib/sentry.test.ts
 
 ## Критерии приёмки
 
-- [ ] Все тесты из «Тесты» существуют и проходят.
-- [ ] `verify` проходит целиком.
-- [ ] Изменены только файлы из «Владеет».
-- [ ] Ни один тест не обращается к сети Sentry.
+- [x] Все тесты из «Тесты» существуют и проходят.
+- [x] `verify` проходит целиком.
+- [x] Изменены только файлы из «Владеет».
+- [x] Ни один тест не обращается к сети Sentry.
 
 ## Блокеры
 
@@ -66,4 +66,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+итерация 1: подключены Sentry и локальные тесты, verify пройден; дальше проверка оркестратором
