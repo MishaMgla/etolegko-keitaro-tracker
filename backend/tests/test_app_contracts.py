@@ -394,7 +394,7 @@ SIGNATURES: list[tuple[str, str, str, bool]] = [
     ),
     ("app.services.recovery", "recover", "push_id", True),
     ("app.services.recovery", "recheck", "stream_id", True),
-    ("app.services.recovery", "resolve_from_list", "session stream raw push", True),
+    ("app.services.recovery", "resolve_from_list", "session stream raw push read_started_at", True),
     ("app.services.recovery", "resend", "push_id", True),
     ("app.services.creator", "create_campaign", "input", True),
     ("app.services.views", "stream_view", "session stream_id", True),
@@ -560,7 +560,7 @@ EXACT_SIGNATURES: dict[str, str] = {
     "recovery.resend": "(push_id: int) -> app.services.publisher.PushResult",
     "recovery.resolve_from_list": (
         f"(session: {_SESSION}, stream: app.models.Stream, raw: app.services.merge.RawStream, "
-        "push: app.models.StreamPush) "
+        "push: app.models.StreamPush, *, read_started_at: datetime.datetime) "
         "-> Literal['confirmed', 'failed', 'conflict', 'settling', 'resend']"
     ),
 }

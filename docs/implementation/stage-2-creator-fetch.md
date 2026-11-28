@@ -39,7 +39,7 @@
 - **Тесты:** не офферный поток без таблицы; офферный без активных — таблица с архивом.
 
 ## T2.9 E2E-инфраструктура и сценарий 1 (на fake)
-- `docker-compose.e2e.yml` (override): публикует fake на `127.0.0.1:8090` для управления из Playwright, `FAKE_CONTROL_ENABLED=true`, `E2E_MODE=true` у бэкенда.
+- `docker-compose.e2e.yml` (override): публикует UI на `127.0.0.1:18080` и fake на `127.0.0.1:18090` (управление из Playwright; порты не пересекаются с обычным стеком), `FAKE_CONTROL_ENABLED=true`, `E2E_MODE=true` у бэкенда.
 - Playwright: 1 worker; fixture на каждый тест — `POST /__fake__/reset` + `POST /api/__test__/reset` (пересоздание БД) + ожидание `/health/ready` и прогрева каталога; хелпер `restartBackend()` (`docker compose restart backend` через `child_process` + ожидание ready) для сценария 6.
 - `e2e/tests/scenario-1.spec.ts`: создать кампанию → в `/__fake__/state` кампания с доменом, группой, источником и двумя потоками на позициях 1/2, Flow 2 без фильтров → карточка открыта без новых вызовов `list_streams` (проверка через `/__fake__/calls`).
 

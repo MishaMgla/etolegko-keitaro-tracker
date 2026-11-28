@@ -148,7 +148,10 @@ def test_test_modes_are_off_in_main_compose() -> None:
 def test_e2e_override() -> None:
     override = _load_compose(COMPOSE_E2E)
     services = override["services"]
-    assert services["fake-keitaro"]["ports"] == ["127.0.0.1:8090:8090"]
+    # Порты e2e свои, чтобы стек не пересекался с обычным; наружу по-прежнему только 127.0.0.1.
+    assert services["app"]["ports"] == ["127.0.0.1:18080:80"]
+    assert services["fake-keitaro"]["ports"] == ["127.0.0.1:18090:8090"]
+    assert override["name"] == "ktt-e2e"
     assert services["fake-keitaro"]["environment"]["FAKE_CONTROL_ENABLED"] == "true"
     backend = services["backend"]["environment"]
     assert backend["E2E_MODE"] == "true"
