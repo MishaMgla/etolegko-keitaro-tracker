@@ -242,3 +242,11 @@ def test_override_settings_does_not_need_environment(monkeypatch: pytest.MonkeyP
 
     with override_settings(prepared):
         assert get_settings() is prepared
+
+
+def test_fake_profile_refuses_the_emulator_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("KEITARO_PROFILE", "fake")
+    monkeypatch.setenv("KEITARO_BASE_URL", "https://keitaro-for-tests.etolegko.com/admin_api/v1")
+
+    with pytest.raises(ValidationError, match="эмулятор"):
+        Settings()

@@ -53,9 +53,9 @@ bash -n scripts/check_proxy.sh
 ```
 
 ```bash verify-orchestrator
-KEITARO_PROFILE=fake KEITARO_API_KEY=fake-local-key docker compose --profile fake up -d --wait
+KEITARO_PROFILE=fake KEITARO_API_KEY=fake-local-key docker compose --env-file /dev/null --profile fake up -d --build --wait
 scripts/check_proxy.sh
-docker compose --profile fake down -v
+docker compose --env-file /dev/null --profile fake down -v
 ```
 
 ## Критерии приёмки

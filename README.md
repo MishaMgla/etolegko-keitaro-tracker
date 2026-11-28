@@ -45,8 +45,11 @@ docker compose up --build
 **и** флаг `--profile fake`:
 
 ```bash
-KEITARO_PROFILE=fake KEITARO_API_KEY=fake-local-key docker compose --profile fake up --build
+KEITARO_PROFILE=fake KEITARO_API_KEY=fake-local-key KEITARO_BASE_URL= docker compose --profile fake up --build
 ```
+
+Пустой `KEITARO_BASE_URL=` перекрывает адрес из `.env`. Если в профиле fake он всё же указывает на
+эмулятор, бэкенд не запустится.
 
 Интерфейс откроется на http://127.0.0.1:8080. Миграции БД выполняются сами при старте бэкенда.
 

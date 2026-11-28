@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -77,6 +78,16 @@ class Settings(BaseSettings):
                 f"KEITARO_API_KEY обязателен и должен быть не короче {MIN_API_KEY_LENGTH} символов"
             )
         return value
+
+    @model_validator(mode="after")
+    def _check_fake_is_not_emulator(self) -> "Settings":
+        """Профиль fake не должен ходить в эмулятор: каждый вызов там виден в журнале."""
+        emulator = urlsplit(DEFAULT_BASE_URLS["emulator"]).hostname
+        if self.keitaro_profile == "fake" and urlsplit(self.keitaro_base_url).hostname == emulator:
+            raise ValueError(
+                "KEITARO_PROFILE=fake, а KEITARO_BASE_URL указывает на эмулятор: уберите KEITARO_BASE_URL"
+            )
+        return self
 
     @field_validator("log_level", mode="before")
     @classmethod
