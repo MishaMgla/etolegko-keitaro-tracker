@@ -1,10 +1,12 @@
 """Состояние в памяти, сид и счётчики ID."""
 
+import importlib
 import json
 from pathlib import Path
 
 import pytest
 
+import fake_keitaro.app as app_module
 from fake_keitaro.app import create_app
 from fake_keitaro.seed import DEFAULT_SEED_DIR, load_catalog
 from fake_keitaro.state import FakeState
@@ -75,6 +77,26 @@ def test_id_counters_and_reset() -> None:
     assert state.snapshot() == {"campaigns": [], "streams": []}
     assert state.calls == []
     assert take() == [1000, 5000, 9000]
+
+
+def test_standalone_ids_change_with_start_time_and_reset(monkeypatch: pytest.MonkeyPatch) -> None:
+    def ids(state: FakeState) -> list[int]:
+        return [
+            state.next_campaign_id(),
+            state.next_stream_id(),
+            state.next_binding_id(),
+            state.next_filter_id(),
+        ]
+
+    monkeypatch.setattr("time.time_ns", lambda: 1_000_000)
+    first: FakeState = importlib.reload(app_module).app.state.fake
+    assert ids(first) == [2000, 6000, 10000, 8000]
+    first.reset()
+    assert ids(first) == [2000, 6000, 10000, 8000]
+    monkeypatch.setattr("time.time_ns", lambda: 2_000_000)
+    second: FakeState = importlib.reload(app_module).app.state.fake
+    assert ids(second) == [3000, 7000, 11000, 9000]
+    assert ids(create_app().state.fake) == [1000, 5000, 9000, 7000]
 
 
 def test_journal_keeps_order_and_late_status() -> None:

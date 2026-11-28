@@ -1,6 +1,7 @@
 """Приложение fake Keitaro."""
 
 import os
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -53,7 +54,9 @@ def _control_enabled_from_env() -> bool:
     return os.environ.get("FAKE_CONTROL_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
-def create_app(seed_dir: Path | None = None, control_enabled: bool | None = None) -> FastAPI:
+def create_app(
+    seed_dir: Path | None = None, control_enabled: bool | None = None, *, id_offset: int = 0
+) -> FastAPI:
     """Собрать независимый экземпляр fake: у каждого своё состояние.
 
     `seed_dir` — каталог с `offers.json`, `groups.json`, `domains.json`, `traffic_sources.json`
@@ -61,7 +64,7 @@ def create_app(seed_dir: Path | None = None, control_enabled: bool | None = None
     берётся из переменной окружения `FAKE_CONTROL_ENABLED`.
     """
     app = FakeKeitaroApp(title="fake-keitaro", lifespan=_lifespan)
-    app.state.fake = FakeState(load_catalog(seed_dir))
+    app.state.fake = FakeState(load_catalog(seed_dir), id_offset)
     app.state.control_enabled = _control_enabled_from_env() if control_enabled is None else control_enabled
     app.add_exception_handler(ApiError, _handle_api_error)
     app.add_exception_handler(HTTPException, _handle_http_error)
@@ -71,4 +74,4 @@ def create_app(seed_dir: Path | None = None, control_enabled: bool | None = None
     return app
 
 
-app = create_app()
+app = create_app(id_offset=time.time_ns() // 1000)

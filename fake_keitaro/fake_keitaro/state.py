@@ -31,8 +31,9 @@ class CallRecord:
 class FakeState:
     """Кампании, потоки, счётчики ID, журнал вызовов и сбои поверх неизменяемого каталога."""
 
-    def __init__(self, catalog: Catalog) -> None:
+    def __init__(self, catalog: Catalog, id_offset: int = 0) -> None:
         self.catalog = catalog
+        self.id_offset = id_offset
         self.faults = FaultRegistry()
         self.reset()
 
@@ -42,10 +43,10 @@ class FakeState:
         self.campaigns: dict[int, JsonObject] = {}
         self.streams: dict[int, JsonObject] = {}
         self.calls: list[CallRecord] = []
-        self._campaign_ids = count(CAMPAIGN_ID_START)
-        self._stream_ids = count(STREAM_ID_START)
-        self._binding_ids = count(BINDING_ID_START)
-        self._filter_ids = count(FILTER_ID_START)
+        self._campaign_ids = count(CAMPAIGN_ID_START + self.id_offset)
+        self._stream_ids = count(STREAM_ID_START + self.id_offset)
+        self._binding_ids = count(BINDING_ID_START + self.id_offset)
+        self._filter_ids = count(FILTER_ID_START + self.id_offset)
 
     def next_campaign_id(self) -> int:
         return next(self._campaign_ids)

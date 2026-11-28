@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from functools import cache
 from pathlib import Path
 from typing import Any, Literal, cast
+from urllib.parse import urlsplit, urlunsplit
 
 from alembic.script import ScriptDirectory
 from fastapi import FastAPI
@@ -250,10 +251,12 @@ async def status() -> SystemStatus:
     """Сводка для страницы «Система». Отвечает и при недоступной БД. Keitaro не вызывается."""
     settings = get_settings()
     state = await _database_state()
+    url = urlsplit(settings.keitaro_base_url)
+    safe_url = url._replace(netloc=url.netloc.rsplit("@", 1)[-1])
     return SystemStatus(
         version=_app_version(),
         profile=settings.keitaro_profile,
-        keitaro_base_url=sanitize(settings.keitaro_base_url),
+        keitaro_base_url=sanitize(urlunsplit(safe_url)),
         db=state.status,
         migration_revision=", ".join(sorted(state.revisions or ())) or None,
         last_keitaro_call=state.last_keitaro_call,
