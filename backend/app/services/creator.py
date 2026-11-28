@@ -3,6 +3,9 @@
 from app import db, errors
 from app.api.schemas import CampaignCreated, CreateCampaignIn
 from app.countries import is_valid_country
+from app.keitaro.errors import KeitaroError
+from app.keitaro.provider import get_client
+from app.keitaro.schemas import KCampaign, KCampaignCreate
 from app.models import Offer
 from app.services import catalog
 
@@ -39,6 +42,26 @@ async def _resolve_references(input: CreateCampaignIn) -> CreateCampaignIn:
     if problems:
         raise errors.validation_error(problems)
     return input.model_copy(update=values)
+
+
+async def _create_remote(input: CreateCampaignIn) -> KCampaign:
+    payload = KCampaignCreate(
+        name=input.name,
+        domain_id=input.domain_id,
+        group_id=input.group_id,
+        traffic_source_id=input.traffic_source_id,
+    )
+    try:
+        return await get_client().create_campaign(payload)
+    except KeitaroError as error:
+        factories = {
+            "keitaro_unavailable": errors.keitaro_unavailable,
+            "keitaro_auth_failed": errors.keitaro_auth_failed,
+        }
+        factory = factories.get(error.code, errors.keitaro_error)
+        raise factory(
+            error.status, error.message, {"step": "create_campaign", "may_exist": error.may_have_applied}
+        ) from error
 
 
 async def create_campaign(input: CreateCampaignIn) -> CampaignCreated:

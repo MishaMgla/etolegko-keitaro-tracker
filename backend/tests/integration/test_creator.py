@@ -74,3 +74,22 @@ async def test_missing_reference_defaults_report_fields(monkeypatch: pytest.Monk
         await creator._resolve_references(body)
     assert caught.value.http_status == 422
     assert {error["field"] for error in caught.value.errors} == {"domain_id", "traffic_source_id"}
+
+
+async def test_create_remote_timeout_reports_unknown_outcome(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.keitaro.errors import KeitaroTimeout
+    from app.services import creator
+
+    class Client:
+        async def create_campaign(self, payload: object) -> None:
+            raise KeitaroTimeout("timeout", mutating=True)
+
+    monkeypatch.setattr(creator, "get_client", lambda: Client())
+    body = CreateCampaignIn(
+        name="Test", geo=["AU"], offer_id=42, domain_id=1, group_id=2, traffic_source_id=3
+    )
+    with pytest.raises(DomainError) as caught:
+        await creator._create_remote(body)
+    assert caught.value.http_status == 502
+    assert caught.value.context["step"] == "create_campaign"
+    assert caught.value.context["may_exist"] is True
