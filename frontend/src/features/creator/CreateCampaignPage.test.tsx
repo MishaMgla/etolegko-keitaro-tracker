@@ -91,6 +91,7 @@ describe('CreateCampaignPage: форма', () => {
 
     expect(await screen.findByText('Введите имя кампании')).toBeInTheDocument();
     expect(nameInput()).toHaveAccessibleDescription('Введите имя кампании');
+    expect(nameInput()).toHaveFocus();
     expect(screen.getByRole('group', { name: 'Гео' })).toHaveAccessibleDescription(
       'Выберите хотя бы одну страну',
     );
@@ -99,6 +100,25 @@ describe('CreateCampaignPage: форма', () => {
       expect(field).toHaveAttribute('aria-invalid', 'true');
     }
     expect(callsTo('POST', '/api/campaigns')).toBe(0);
+  });
+
+  it('позволяет открыть выбор гео с клавиатуры', async () => {
+    const { user, nameInput, geoButton } = setup();
+    await user.tab();
+    expect(nameInput()).toHaveFocus();
+    await user.tab();
+    expect(geoButton()).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('option', { name: /Австралия/ })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(geoButton()).toHaveFocus();
+  });
+
+  it('переводит фокус на первое незаполненное поле выбора', async () => {
+    const { user, nameInput, geoButton, submitButton } = setup();
+    await user.type(nameInput(), 'Кампания');
+    await user.click(submitButton());
+    await waitFor(() => expect(geoButton()).toHaveFocus());
   });
 
   it('не принимает имя из одних пробелов, а лишние пробелы обрезает', async () => {
@@ -274,6 +294,7 @@ describe('CreateCampaignPage: ошибки', () => {
     const geo = screen.getByRole('group', { name: 'Гео' });
     await waitFor(() => expect(geo).toHaveAccessibleDescription('Неизвестный код страны'));
     expect(geoButton()).toHaveAttribute('aria-invalid', 'true');
+    expect(geoButton()).toHaveFocus();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Убрать Австралия' }));
@@ -305,6 +326,17 @@ describe('CreateCampaignPage: ошибки', () => {
     expect(screen.getByRole('group', { name: 'Оффер' })).toHaveAccessibleDescription('Оффера нет в каталоге');
     expect(select('Источник трафика')).toHaveAccessibleDescription('Источник не найден');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('раскрывает дополнительные поля и фокусирует первое поле с ошибкой', async () => {
+    mockCatalog();
+    failWith('POST', '/api/campaigns', 422, 'validation_error', {
+      errors: [{ field: 'domain_id', message: 'Домен не найден' }],
+    });
+    const { user, submitButton, select, fill } = setup();
+    await fill();
+    await user.click(submitButton());
+    await waitFor(() => expect(select('Домен')).toHaveFocus());
   });
 
   it('ошибки без своего поля показывает общим блоком', async () => {

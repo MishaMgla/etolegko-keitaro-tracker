@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { ChevronDownIcon, Loader2Icon } from 'lucide-react';
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { Link } from 'react-router';
 import { z } from 'zod';
@@ -156,10 +156,11 @@ const CELL_CLASS = 'grid min-w-0 gap-2';
  * `GeoMultiSelect` и `OfferCombobox` не передают `aria-describedby` своей кнопке,
  * поэтому текст ошибки связываем с группой вокруг них.
  */
-function DescribedGroup({ label, children }: { label: string; children: ReactNode }) {
+function DescribedGroup({ label, children, fieldRef }: { label: string; children: ReactNode; fieldRef: (node: { focus: () => void } | null) => void }) {
   const { error, formMessageId } = useFormField();
   return (
     <div
+      ref={(node) => fieldRef(node ? { focus: () => node.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')?.focus() } : null)}
       role="group"
       aria-label={label}
       aria-describedby={error ? formMessageId : undefined}
@@ -238,6 +239,19 @@ export function CreateCampaignPage() {
   const catalog = useCatalog();
   const create = useCreateCampaign();
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const formElement = useRef<HTMLFormElement>(null);
+  const [focusField, setFocusField] = useState<{ field: keyof FormInput } | null>(null);
+  useEffect(() => {
+    if (focusField) {
+      const labels: Record<keyof FormInput, string> = {
+        name: 'Имя', geo: 'Гео', offer: 'Оффер', domain_id: 'Домен',
+        group_id: 'Группа', traffic_source_id: 'Источник трафика',
+      };
+      const label = Array.from(formElement.current?.querySelectorAll('label') ?? [])
+        .find((item) => item.textContent === labels[focusField.field]);
+      if (label?.htmlFor) document.getElementById(label.htmlFor)?.focus();
+    }
+  }, [focusField]);
   // Кнопка блокируется только после перерисовки, а повтор не должен уйти и до неё.
   const inFlight = useRef(false);
 
@@ -279,6 +293,9 @@ export function CreateCampaignPage() {
     for (const [field, messages] of fields) {
       form.setError(field, { type: 'server', message: messages.join('; ') });
     }
+    const first = (['name', 'geo', 'offer', 'domain_id', 'group_id', 'traffic_source_id'] as const)
+      .find((field) => fields.has(field));
+    if (first) setFocusField({ field: first });
     if (CATALOG_FIELDS.some(({ name }) => fields.has(name))) {
       setAdvancedOpen(true);
     }
@@ -307,6 +324,7 @@ export function CreateCampaignPage() {
       {heading}
       <Form {...form}>
         <form
+          ref={formElement}
           noValidate
           aria-label="Новая кампания"
           className="space-y-5"
@@ -334,7 +352,7 @@ export function CreateCampaignPage() {
               <FormItem className={ROW_CLASS}>
                 <FormLabel className={LABEL_CLASS}>Гео</FormLabel>
                 <div className={CELL_CLASS}>
-                  <DescribedGroup label="Гео">
+                  <DescribedGroup label="Гео" fieldRef={field.ref}>
                     <FormControl>
                       <GeoMultiSelect
                         value={field.value}
@@ -355,7 +373,7 @@ export function CreateCampaignPage() {
               <FormItem className={ROW_CLASS}>
                 <FormLabel className={LABEL_CLASS}>Оффер</FormLabel>
                 <div className={CELL_CLASS}>
-                  <DescribedGroup label="Оффер">
+                  <DescribedGroup label="Оффер" fieldRef={field.ref}>
                     <FormControl>
                       <OfferCombobox
                         value={field.value}
