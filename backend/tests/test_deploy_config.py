@@ -155,6 +155,7 @@ def test_e2e_override() -> None:
     assert services["fake-keitaro"]["environment"]["FAKE_CONTROL_ENABLED"] == "true"
     backend = services["backend"]["environment"]
     assert backend["E2E_MODE"] == "true"
+    assert backend["ALLOWED_ORIGINS"] == ""
     # Режим, разрешающий пересоздавать базу, всегда работает только с fake.
     assert backend["KEITARO_PROFILE"] == "fake"
     assert backend["KEITARO_BASE_URL"] == "http://fake-keitaro:8090/admin_api/v1"
@@ -187,3 +188,12 @@ def test_nginx_proxies_api_health_metrics() -> None:
 
 def test_nginx_spa_fallback() -> None:
     assert "try_files $uri $uri/ /index.html;" in _nginx_locations()["/"]
+
+
+def test_nginx_logs_without_query_string() -> None:
+    text = _nginx_text()
+    assert "log_format safe " in text
+    assert '"$request_method $uri $server_protocol"' in text
+    assert "access_log /var/log/nginx/access.log safe;" in text
+    assert "error_log /var/log/nginx/error.log crit;" in text
+    assert "$request_uri" not in text

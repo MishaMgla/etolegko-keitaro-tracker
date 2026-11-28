@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { request } from '../client';
 import type { PushRequest, StreamMutationResult } from '../types';
 import { mutationKeys } from './keys';
-import { applyStreamResult, refreshAfterStreamError } from './stream-cache';
+import { applyStreamResult, refreshAfterStreamError, streamCampaignVersions } from './stream-cache';
 
 /** `POST /api/streams/{id}/push`; пустой поток публикуется только с `confirm_empty`. */
 export function usePush(streamId: number) {
@@ -12,7 +12,8 @@ export function usePush(streamId: number) {
     mutationKey: mutationKeys.push(streamId),
     mutationFn: (body: PushRequest) =>
       request<StreamMutationResult>('POST', `/api/streams/${streamId}/push`, body),
-    onSuccess: (result) => applyStreamResult(queryClient, streamId, result),
+    onMutate: () => streamCampaignVersions(queryClient, streamId),
+    onSuccess: (result, _variables, versions) => applyStreamResult(queryClient, streamId, result, versions),
     onError: () => refreshAfterStreamError(queryClient, streamId),
   });
 }
@@ -23,7 +24,8 @@ export function useRecheck(streamId: number) {
   return useMutation({
     mutationKey: mutationKeys.recheck(streamId),
     mutationFn: () => request<StreamMutationResult>('POST', `/api/streams/${streamId}/push/recheck`),
-    onSuccess: (result) => applyStreamResult(queryClient, streamId, result),
+    onMutate: () => streamCampaignVersions(queryClient, streamId),
+    onSuccess: (result, _variables, versions) => applyStreamResult(queryClient, streamId, result, versions),
     onError: () => refreshAfterStreamError(queryClient, streamId),
   });
 }

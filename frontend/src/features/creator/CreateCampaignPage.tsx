@@ -92,9 +92,17 @@ function splitErrors(error: ApiError) {
 
 /** Что известно о кампании в Keitaro после неудачного создания (`context` ответа 502). */
 function KeitaroOutcome({ context }: { context: ApiError['context'] }) {
-  const { campaign_id: campaignId, rolled_back: rolledBack, may_exist: mayExist } = context;
+  const { campaign_id: campaignId, rolled_back: rolledBack, may_exist: mayExist, step } = context;
+  const steps: Record<string, string> = {
+    create_campaign: 'создание кампании',
+    create_flow_1: 'создание Flow 1',
+    create_flow_2: 'создание Flow 2',
+    save_local: 'сохранение в базе',
+  };
+  const stepLabel = typeof step === 'string' ? steps[step] : undefined;
   return (
     <>
+      {stepLabel && <p>Этап: {stepLabel}</p>}
       {typeof campaignId === 'number' && <p>ID кампании в Keitaro: {campaignId}</p>}
       {rolledBack === true && <p>Откат выполнен: созданная кампания удалена из Keitaro.</p>}
       {rolledBack === false && (
