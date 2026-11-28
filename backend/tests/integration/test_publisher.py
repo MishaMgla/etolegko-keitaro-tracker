@@ -4,13 +4,16 @@ Keitaro — строгий respx-мок; `recovery.recover` подменён и 
 """
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import DatabaseError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import db as database
 from app import errors
@@ -24,7 +27,7 @@ from app.queries import find_pending, load_bindings
 from app.services import publisher, recovery
 from app.services.publisher import PushResult
 from tests import factories
-from tests.helpers import ManualClock, count_rows
+from tests.helpers import Barrier, ManualClock, count_rows, run_concurrently
 from tests.keitaro_mock import KeitaroMock, mock_get_stream, mock_put_stream, stream_payload
 
 CAMPAIGN_ID = 1000
@@ -574,3 +577,321 @@ async def test_interruption_during_put_marks_ambiguous(
     assert (await assert_left_pending(put_count=1)).ambiguous_at == clock.now
     # Запрос оборван вместе с процессом обработки: восстановление запустит следующий вызов.
     assert recover_calls == []
+
+
+# --- Успех и подтверждение (T2) ---
+
+
+def put_bodies(keitaro_mock: KeitaroMock) -> list[object]:
+    return [json.loads(r.content) for r in keitaro_mock.requests if r.method == "PUT"]
+
+
+def offer_rows(*offers: tuple[int, str, int]) -> dict[str, object]:
+    """Ожидаемое тело PUT."""
+    return {"offers": [{"offer_id": o, "share": share, "state": state} for o, state, share in offers]}
+
+
+async def events() -> list[StreamEvent]:
+    async with database.read_session() as s:
+        return list(await s.scalars(select(StreamEvent).order_by(StreamEvent.id)))
+
+
+async def assert_confirmed(*, put_count: int) -> StreamPush:
+    record = await only_push()
+    assert (record.status, record.put_count) == ("confirmed", put_count)
+    assert (record.error_code, record.ambiguous_at, record.outcome_unknown) == (None, None, False)
+    assert record.finished_at is not None
+    assert campaign_locks.in_flight_pushes == set()
+    [entry] = await operations()
+    assert (entry.kind, entry.ok) == ("push", True)
+    assert (entry.campaign_id, entry.stream_id) == (CAMPAIGN_ID, STREAM_ID)
+    assert entry.details == {"push_id": record.id, "put_count": put_count}
+    [event] = await events()
+    assert (event.stream_id, event.kind, event.scope) == (STREAM_ID, "push", "published")
+    assert event.request_id == record.request_id == entry.request_id
+    return record
+
+
+async def test_success_publishes_snapshot(
+    keitaro_mock: KeitaroMock, recover_calls: list[int], clock: ManualClock
+) -> None:
+    """Порядок тела — по `sort_order`, `disabled` без изменений, удаляемого оффера в теле нет."""
+    async with database.write_tx() as s:
+        await factories.make_stream(s, normalize_pending=True)
+        # Строки заведены не в порядке `sort_order`.
+        await factories.make_binding(s, STREAM_ID, 18004, share=50, base_status="none", sort_order=3)
+        await factories.make_binding(
+            s, STREAM_ID, 18002, status="disabled", share=30, base_status="disabled", sort_order=1
+        )
+        await factories.make_binding(s, STREAM_ID, 18003, status="removed", base_share=50, sort_order=2)
+        await factories.make_binding(s, STREAM_ID, 18001, share=50, pinned=True, base_share=50, sort_order=0)
+    remote = [(18003, "active", 50), (18002, "disabled", 30), (18001, "active", 50)]
+    mock_get_stream(keitaro_mock, stream_payload(offers=remote))
+    mock_put_stream(keitaro_mock, STREAM_ID)
+    clock.advance(10)
+
+    result = await publisher.push(STREAM_ID, False)
+
+    assert result == PushResult(STREAM_ID, "confirmed", [])
+    assert keitaro_mock.calls == SENT
+    assert put_bodies(keitaro_mock) == [
+        offer_rows((18001, "active", 50), (18002, "disabled", 30), (18004, "active", 50))
+    ]
+    record = await assert_confirmed(put_count=1)
+    assert record.snapshot == {
+        "offers": [
+            {"offer_id": 18001, "state": "active", "share": 50},
+            {"offer_id": 18002, "state": "disabled", "share": 30},
+            {"offer_id": 18004, "state": "active", "share": 50},
+        ],
+        "removed": [18003],
+        "pins": {"18001": True, "18002": False, "18003": False, "18004": False},
+        "pin_only": False,
+    }
+    stream, rows = await load_state()
+    assert (stream.normalize_pending, stream.last_pushed_at) == (False, clock.now)
+    assert draft_and_base(rows) == [
+        (18001, "active", 50, True, "active", 50, True),
+        (18002, "disabled", 30, False, "disabled", 30, False),
+        (18003, "removed", 0, False, "removed", 0, False),
+        (18004, "active", 50, False, "active", 50, False),
+    ]
+    [event] = await events()
+    assert event.shares_before == {"18001": 50, "18002": 30, "18003": 50, "18004": 0}
+    assert event.shares_after == {"18001": 50, "18002": 30, "18003": 0, "18004": 50}
+    assert recover_calls == []
+
+
+async def test_published_stream_is_clean(keitaro_mock: KeitaroMock) -> None:
+    await seed_added_offer()
+    mock_get_base(keitaro_mock)
+    mock_put_stream(keitaro_mock, STREAM_ID)
+    await publisher.push(STREAM_ID, False)
+    keitaro_mock.reset_calls()
+
+    again = await publisher.push(STREAM_ID, False)
+
+    assert again.status == "noop"
+    assert keitaro_mock.calls == []
+    assert await all_pushes_count() == 1
+
+
+async def test_already_applied_snapshot_is_confirmed_without_put(keitaro_mock: KeitaroMock) -> None:
+    await seed_added_offer()
+    # Порядок в Keitaro значения не имеет.
+    mock_get_stream(keitaro_mock, stream_payload(offers=DRAFT[::-1]))
+
+    result = await publisher.push(STREAM_ID, False)
+
+    assert result.status == "confirmed"
+    assert keitaro_mock.calls == [("GET", "/streams/5000")]
+    await assert_confirmed(put_count=0)
+    _, rows = await load_state()
+    assert [(r.base_status, r.base_share) for r in rows] == [(state, share) for _, state, share in DRAFT]
+
+
+async def test_pin_only_is_confirmed_without_put(keitaro_mock: KeitaroMock) -> None:
+    async with database.write_tx() as s:
+        await factories.make_stream(s)
+        await factories.make_binding(s, STREAM_ID, 18001, share=50, pinned=True)
+        await factories.make_binding(s, STREAM_ID, 18002, share=50, base_pinned=False)
+    mock_get_base(keitaro_mock)
+
+    result = await publisher.push(STREAM_ID, False)
+
+    assert result.status == "confirmed"
+    assert keitaro_mock.calls == [("GET", "/streams/5000")]
+    record = await assert_confirmed(put_count=0)
+    assert record.snapshot["pin_only"] is True
+    _, rows = await load_state()
+    assert [(r.pinned, r.base_pinned) for r in rows] == [(True, True), (False, False)]
+    [event] = await events()
+    assert (event.shares_before, event.shares_after) == (None, None)
+
+
+async def test_pin_only_conflicts_when_keitaro_changed(keitaro_mock: KeitaroMock) -> None:
+    async with database.write_tx() as s:
+        await factories.make_stream(s)
+        await factories.make_binding(s, STREAM_ID, 18001, pinned=True)
+    mock_get_stream(keitaro_mock, stream_payload(offers=BASE))
+
+    error = await domain_error()
+
+    assert error.code == "push_conflict"
+    await assert_closed("conflict", "push_conflict")
+
+
+async def test_confirmed_empty_stream_sends_empty_list(keitaro_mock: KeitaroMock) -> None:
+    async with database.write_tx() as s:
+        await factories.make_stream(s)
+        await factories.make_binding(s, STREAM_ID, 18001, status="removed")
+    mock_get_stream(keitaro_mock, stream_payload(offers=[(18001, "active", 100)]))
+    mock_put_stream(keitaro_mock, STREAM_ID)
+
+    result = await publisher.push(STREAM_ID, True)
+
+    assert result.status == "confirmed"
+    assert put_bodies(keitaro_mock) == [{"offers": []}]
+    await assert_confirmed(put_count=1)
+    _, rows = await load_state()
+    assert draft_and_base(rows) == [(18001, "removed", 0, False, "removed", 0, False)]
+
+
+async def execute_sql(statement: str) -> None:
+    async with database.write_tx() as s:
+        await s.execute(text(statement))
+
+
+@pytest.mark.parametrize(
+    ("remote", "put_count"), [(BASE, 1), (DRAFT, 0)], ids=["after-put", "already-applied"]
+)
+async def test_sqlite_failure_in_confirm_keeps_pending(
+    keitaro_mock: KeitaroMock,
+    recover_calls: list[int],
+    clock: ManualClock,
+    remote: list[tuple[int, str, int]],
+    put_count: int,
+) -> None:
+    await seed_added_offer()
+    _, before = await load_state()
+    mock_get_stream(keitaro_mock, stream_payload(offers=remote))
+    mock_put_stream(keitaro_mock, STREAM_ID)
+    # Отказ самой SQLite на последней записи T2: откатиться должно всё.
+    await execute_sql(
+        "CREATE TRIGGER fail_t2 BEFORE INSERT ON operation_log "
+        "BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END"
+    )
+
+    with pytest.raises(DatabaseError, match="disk I/O error"):
+        await publisher.push(STREAM_ID, False)
+
+    record = await assert_left_pending(put_count=put_count)
+    assert record.ambiguous_at == clock.now
+    stream, rows = await load_state()
+    assert draft_and_base(rows) == draft_and_base(before)
+    assert stream.last_pushed_at is None
+    assert recover_calls == []
+
+    # Следующий Push не начинает новую попытку, а разбирает эту.
+    keitaro_mock.reset_calls()
+    assert await publisher.push(STREAM_ID, False) == RECOVERED
+    assert recover_calls == [record.id]
+    assert await all_pushes_count() == 1
+    assert keitaro_mock.calls == []
+
+
+# --- `confirm` и `finish` в чужой транзакции (их вызывает восстановление) ---
+
+
+async def seed_pending() -> int:
+    await seed_added_offer()
+    async with database.write_tx() as s:
+        record = await factories.make_pending_push(s, STREAM_ID)
+    return record.id
+
+
+class _Abort(Exception):
+    pass
+
+
+@pytest.mark.parametrize("outcome", ["confirm", "finish"])
+async def test_outcome_joins_callers_transaction(outcome: str) -> None:
+    push_id = await seed_pending()
+
+    async def apply(session: AsyncSession) -> None:
+        if outcome == "confirm":
+            await publisher.confirm(push_id, session=session)
+        else:
+            await publisher.finish(push_id, "conflict", None, session=session)
+
+    with pytest.raises(_Abort):
+        async with database.write_tx() as s:
+            await apply(s)
+            # Внутри той же транзакции результат уже виден.
+            assert await find_pending(s, STREAM_ID) is None
+            raise _Abort
+    assert (await only_push()).status == "pending"
+    assert await events() == [] and await operations() == []
+
+    async with asyncio.timeout(1):
+        async with database.write_tx() as s:
+            await apply(s)
+    assert (await only_push()).status == ("confirmed" if outcome == "confirm" else "conflict")
+
+
+async def test_finish_without_code_records_conflict() -> None:
+    push_id = await seed_pending()
+
+    await publisher.finish(push_id, "conflict", None, flag_stream=["not_landings"])
+
+    record = await only_push()
+    assert (record.status, record.error_code) == ("conflict", "push_conflict")
+    stream, _ = await load_state()
+    assert (stream.invalid_remote_state, stream.has_duplicates) == (True, False)
+
+
+@pytest.mark.parametrize("first", ["confirm", "finish"])
+async def test_closed_attempt_cannot_be_closed_again(first: str) -> None:
+    push_id = await seed_pending()
+    if first == "confirm":
+        await publisher.confirm(push_id)
+    else:
+        await publisher.finish(push_id, "failed", "keitaro_unavailable")
+    closed = await only_push()
+    _, rows = await load_state()
+    history = len(await events()), len(await operations())
+
+    with pytest.raises(RuntimeError):
+        await publisher.confirm(push_id)
+    with pytest.raises(RuntimeError):
+        await publisher.finish(push_id, "failed", "stream_deleted", mark_stream_deleted=True)
+    await publisher.mark_ambiguous(push_id)
+
+    record = await only_push()
+    assert (record.status, record.error_code, record.ambiguous_at) == (
+        closed.status,
+        closed.error_code,
+        None,
+    )
+    stream, after = await load_state()
+    assert not stream.deleted_in_keitaro
+    assert draft_and_base(after) == draft_and_base(rows)
+    assert (len(await events()), len(await operations())) == history
+
+
+# --- Транзакции ---
+
+
+async def test_no_transaction_is_open_during_get(keitaro_mock: KeitaroMock) -> None:
+    await seed_added_offer()
+    async with database.write_tx() as s:
+        await factories.make_stream(s, id=5001, position=3)
+    barrier = Barrier(2)
+
+    async def delayed_get(request: httpx.Request) -> httpx.Response:
+        await barrier.wait("get-sent")
+        await barrier.wait("answer")
+        return httpx.Response(200, json=stream_payload(offers=BASE))
+
+    keitaro_mock.get("/streams/5000").mock(side_effect=delayed_get)
+    mock_put_stream(keitaro_mock, STREAM_ID)
+
+    async def meanwhile() -> None:
+        await barrier.wait("get-sent")
+        # T1 закрыта: запись `pending` видна другой сессии, а писатель SQLite свободен
+        # (иначе пришлось бы ждать `busy_timeout` в 5 секунд).
+        async with asyncio.timeout(1):
+            async with database.read_session() as s:
+                pending = await find_pending(s, STREAM_ID)
+            assert pending is not None
+            assert pending.id in campaign_locks.in_flight_pushes
+            async with database.write_tx() as s:
+                await factories.make_binding(s, 5001, 18001)
+        assert (await domain_error()).code == "push_in_progress"
+        await barrier.wait("answer")
+
+    result, _ = await run_concurrently(publisher.push(STREAM_ID, False), meanwhile())
+
+    assert result.status == "confirmed"
+    async with database.read_session() as s:
+        assert await count_rows(s, StreamOffer, stream_id=5001) == 1

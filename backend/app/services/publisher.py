@@ -8,6 +8,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal
 
 from sqlalchemy import update
@@ -20,7 +21,7 @@ from app.keitaro.provider import get_client
 from app.keitaro.schemas import KOfferBinding
 from app.locks import campaign_locks
 from app.logging import get_logger, sanitize
-from app.models import Campaign, OperationLog, Stream, StreamOffer, StreamPush
+from app.models import Campaign, OperationLog, Stream, StreamEvent, StreamOffer, StreamPush
 from app.observability import get_request_id
 from app.queries import find_pending, load_bindings, load_campaign, load_stream
 from app.services import snapshot
@@ -351,7 +352,62 @@ async def _recover(push_id: int) -> PushResult:
 
 
 async def confirm(push_id: int, *, session: AsyncSession | None = None) -> PushResult:
-    raise NotImplementedError
+    """T2: Keitaro содержит снимок — он становится базой. Всё одной транзакцией.
+
+    Черновик не меняется: пока публикация `pending`, он равен снимку.
+    """
+    if session is None:
+        async with db.write_tx() as own:
+            return await confirm(push_id, session=own)
+
+    record = await _close_pending(session, push_id, status="confirmed")
+    stream = await session.get_one(Stream, record.stream_id)
+    rows = await load_bindings(session, stream.id)
+    now = clock.now()
+    before = _base_shares(rows)
+    _rebase(rows, record.snapshot, now)
+    after = _base_shares(rows)
+    shares_changed = before != after
+    stream.normalize_pending = False
+    stream.last_pushed_at = now
+    session.add(
+        StreamEvent(
+            stream_id=stream.id,
+            kind="push",
+            scope="published",
+            shares_before=before if shares_changed else None,
+            shares_after=after if shares_changed else None,
+            details={"push_id": record.id, "pin_only": record.snapshot["pin_only"]},
+            request_id=get_request_id() or record.request_id,
+            created_at=now,
+        )
+    )
+    _log_operation(session, "push", stream, record, ok=True, details={})
+    await session.flush()
+    return PushResult(stream.id, "confirmed", [])
+
+
+def _base_shares(rows: Sequence[StreamOffer]) -> dict[str, int]:
+    """Доли базы в формате `stream_events`; у неопубликованной и удалённой строки — 0."""
+    return {str(row.offer_id): row.base_share for row in rows}
+
+
+def _rebase(rows: Sequence[StreamOffer], saved: dict[str, Any], now: datetime) -> None:
+    """База привязок := снимок из `stream_pushes.snapshot`."""
+    published = {offer["offer_id"]: (offer["state"], offer["share"]) for offer in saved["offers"]}
+    removed = set(saved["removed"])
+    for row in rows:
+        if row.offer_id in published:
+            status, share = published[row.offer_id]
+            # Pin есть только у активной строки (CHECK `base_inactive_not_pinned`).
+            pinned = status == "active" and bool(saved["pins"].get(str(row.offer_id)))
+        elif row.offer_id in removed:
+            status, share, pinned = "removed", 0, False
+        else:
+            continue
+        if (row.base_status, row.base_share, row.base_pinned) != (status, share, pinned):
+            row.base_status, row.base_share, row.base_pinned = status, share, pinned
+            row.updated_at = now
 
 
 async def finish(
@@ -396,7 +452,7 @@ async def finish(
         error_detail=sanitize(detail),
         error_context=context,
     )
-    stream = await _stream_of(session, record)
+    stream = await session.get_one(Stream, record.stream_id)
     if mark_stream_deleted:
         stream.deleted_in_keitaro = True
     if "duplicates" in problems:
@@ -426,10 +482,6 @@ async def _close_pending(s: AsyncSession, push_id: int, **values: Any) -> Stream
     if closed is None:
         raise RuntimeError(f"Публикация {push_id} не найдена или уже завершена")
     return await s.get_one(StreamPush, push_id, populate_existing=True)
-
-
-async def _stream_of(s: AsyncSession, record: StreamPush) -> Stream:
-    return await s.get_one(Stream, record.stream_id)
 
 
 def _log_operation(
