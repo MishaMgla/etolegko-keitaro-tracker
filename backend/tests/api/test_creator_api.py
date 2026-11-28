@@ -123,7 +123,7 @@ async def test_flow_failure_preserves_keitaro_error(
     keitaro_mock.post("/campaigns").respond(201, json=campaign_payload())
     replies = [httpx.Response(201, json=stream_payload(5001, schema="redirect"))] if position == 2 else []
     keitaro_mock.post("/streams").mock(side_effect=[*replies, failure])
-    keitaro_mock.delete("/campaigns/1000").respond(204)
+    keitaro_mock.delete("/campaigns/1000").respond(200, json=campaign_payload())
     response = await client.post("/api/campaigns", json=BODY)
     assert response.status_code == 502
     body = response.json()
@@ -149,7 +149,7 @@ async def test_invalid_flow2_rolls_back(
             httpx.Response(201, json=stream_payload(5002, offers=offers)),
         ]
     )
-    keitaro_mock.delete("/campaigns/1000").respond(204)
+    keitaro_mock.delete("/campaigns/1000").respond(200, json=campaign_payload())
     response = await client.post("/api/campaigns", json=BODY)
     assert response.status_code == 502
     assert response.json()["context"]["step"] == "create_flow_2"

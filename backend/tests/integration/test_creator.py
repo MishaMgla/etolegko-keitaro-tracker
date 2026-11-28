@@ -169,7 +169,7 @@ async def test_create_flows_and_save(db: object, monkeypatch: pytest.MonkeyPatch
                     "schema": payload.schema_,
                     "type": payload.type,
                     "state": "active",
-                    "offers": [offer.model_dump() for offer in payload.offers],
+                    "offers": [offer.model_dump() | {"id": 100 + offer.offer_id} for offer in payload.offers],
                 }
             )
 
@@ -234,7 +234,7 @@ async def test_failure_rolls_back_campaign(db: object, monkeypatch: pytest.Monke
                     "schema": payload.schema_,
                     "type": payload.type,
                     "state": "active",
-                    "offers": [offer.model_dump() for offer in payload.offers],
+                    "offers": [offer.model_dump() | {"id": 100 + offer.offer_id} for offer in payload.offers],
                 }
             )
 
