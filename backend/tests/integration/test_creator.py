@@ -96,7 +96,7 @@ async def test_create_remote_timeout_reports_unknown_outcome(monkeypatch: pytest
 
 
 async def test_create_waits_for_campaign_lock_and_releases_it(
-    monkeypatch: pytest.MonkeyPatch, settings: object
+    monkeypatch: pytest.MonkeyPatch, db: object
 ) -> None:
     import asyncio
 
@@ -122,6 +122,9 @@ async def test_create_waits_for_campaign_lock_and_releases_it(
         async def create_stream(self, payload: object) -> None:
             raise NotImplementedError
 
+        async def delete_campaign(self, campaign_id: int) -> None:
+            pass
+
     monkeypatch.setattr(creator, "get_client", lambda: Client())
     await campaign_locks.acquire_wait(123, 1)
     task = asyncio.create_task(creator.create_campaign(body))
@@ -133,7 +136,7 @@ async def test_create_waits_for_campaign_lock_and_releases_it(
         assert campaign_locks._waiting[123] == 1
     finally:
         campaign_locks.release(123)
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(DomainError):
         await task
     lock = await campaign_locks.try_acquire(123)
     assert lock.locked()
@@ -193,3 +196,99 @@ async def test_create_flows_and_save(db: object, monkeypatch: pytest.MonkeyPatch
         assert campaign is not None and campaign.synced and campaign.created_via_wrapper
         assert campaign.geo == ["AU", "RO"]
         assert await session.scalar(select(OperationLog).where(OperationLog.kind == "create")) is not None
+
+
+@pytest.mark.parametrize("step", ["create_flow_1", "create_flow_2", "save_local"])
+async def test_failure_rolls_back_campaign(db: object, monkeypatch: pytest.MonkeyPatch, step: str) -> None:
+    from sqlalchemy import select
+
+    from app.keitaro.schemas import KCampaign, KStream, KStreamCreate
+    from app.models import Campaign, OperationLog
+    from app.services import creator, sync
+
+    async with database.write_tx() as session:
+        await make_offer(session, id=42)
+        session.add(Campaign(id=123, name="Imported", alias="abc"))
+
+    class Client:
+        deleted: list[int] = []
+
+        async def create_campaign(self, payload: object) -> KCampaign:
+            return KCampaign(id=123, name="Test", alias="abc")
+
+        async def create_stream(self, payload: KStreamCreate) -> KStream:
+            if step == f"create_flow_{payload.position}":
+                raise RuntimeError("flow failed")
+            return KStream.model_validate(
+                {
+                    "id": 10 + payload.position,
+                    "name": payload.name,
+                    "position": payload.position,
+                    "schema": payload.schema_,
+                    "type": payload.type,
+                    "state": "active",
+                    "offers": [],
+                }
+            )
+
+        async def delete_campaign(self, campaign_id: int) -> None:
+            self.deleted.append(campaign_id)
+
+    async def fail_save(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("save failed")
+
+    client = Client()
+    monkeypatch.setattr(creator, "get_client", lambda: client)
+    if step == "save_local":
+        monkeypatch.setattr(sync, "apply_remote_streams", fail_save)
+    with pytest.raises(DomainError) as caught:
+        await creator.create_campaign(
+            CreateCampaignIn(
+                name="Test", geo=["AU"], offer_id=42, domain_id=1, group_id=2, traffic_source_id=3
+            )
+        )
+    assert caught.value.http_status == 502
+    assert caught.value.context == {"campaign_id": 123, "step": step, "rolled_back": True}
+    assert client.deleted == [123]
+    async with database.read_session() as session:
+        assert await session.get(Campaign, 123) is None
+        log = await session.scalar(select(OperationLog).where(OperationLog.kind == "rollback"))
+        assert log is not None and log.ok
+
+
+async def test_failed_remote_rollback_preserves_local_campaign(
+    db: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy import select
+
+    from app.keitaro.errors import KeitaroTimeout
+    from app.keitaro.schemas import KCampaign
+    from app.models import Campaign, OperationLog
+    from app.services import creator
+
+    async with database.write_tx() as session:
+        await make_offer(session, id=42)
+        session.add(Campaign(id=123, name="Imported", alias="abc"))
+
+    class Client:
+        async def create_campaign(self, payload: object) -> KCampaign:
+            return KCampaign(id=123, name="Test", alias="abc")
+
+        async def create_stream(self, payload: object) -> None:
+            raise RuntimeError("flow failed")
+
+        async def delete_campaign(self, campaign_id: int) -> None:
+            raise KeitaroTimeout("timeout", mutating=True)
+
+    monkeypatch.setattr(creator, "get_client", lambda: Client())
+    with pytest.raises(DomainError) as caught:
+        await creator.create_campaign(
+            CreateCampaignIn(
+                name="Test", geo=["AU"], offer_id=42, domain_id=1, group_id=2, traffic_source_id=3
+            )
+        )
+    assert caught.value.context == {"campaign_id": 123, "step": "create_flow_1", "rolled_back": False}
+    async with database.read_session() as session:
+        assert await session.get(Campaign, 123) is not None
+        log = await session.scalar(select(OperationLog).where(OperationLog.kind == "rollback"))
+        assert log is not None and not log.ok
