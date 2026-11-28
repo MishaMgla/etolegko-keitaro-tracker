@@ -96,3 +96,11 @@
 | W6-02 | Приёмка с чистого клона | M | протокол в карточке, исправления | SUB-3, SUB-4, NFR-2 |
 | W6-03 | Живые прогоны на эмуляторе и уборка | M | протоколы в `docs/keitaro-api/payloads.md` (сценарии 1–3, бывшие T2.10/T4.7) | SUB-5, SUB-8 |
 | W6-04 | Финальное ревью и публикация | M | исправления по ревью | SUB-1, SUB-6, SUB-7, NFR-5 |
+
+## Волна 7 — исправления по финальному ревью (до W6-04)
+
+| ID | Задача | Сл. | Владеет | PRD |
+|---|---|---|---|---|
+| W7-01 | Бэкенд и fake | L | `backend/app/**`, `backend/tests/**` (кроме двух файлов W7-02), `fake_keitaro/**` | ED-10, CR-4, CR-6, OBS-2, NFR-1 |
+| W7-02 | Фронт, e2e, инфраструктура, README | L | `frontend/src/{api/hooks,features}/**`, `frontend/nginx.conf`, `e2e/**`, `scripts/backup.py`, CI, README | ED-12, CR-4, OBS-4, NFR-5, NFR-8, SUB-2 |
+
