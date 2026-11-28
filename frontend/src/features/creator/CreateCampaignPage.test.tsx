@@ -166,16 +166,23 @@ describe('CreateCampaignPage: «Дополнительно»', () => {
     expect(bodies[0]).not.toHaveProperty('traffic_source_id');
   });
 
-  it('при недоступных справочниках позволяет повторить загрузку и создать без них', async () => {
+  it('позволяет создать кампанию, когда справочники недоступны', async () => {
     failWith('GET', '/api/catalog', 502, 'keitaro_unavailable', { detail: 'Keitaro недоступен.' });
     const bodies = mockCreate();
-    const { user, submitButton, openAdvanced, select, fill } = setup();
-
+    const { user, submitButton, fill } = setup();
     expect(await screen.findByText(/Не удалось загрузить домены.*Keitaro недоступен/)).toBeInTheDocument();
     await fill();
+
     await user.click(submitButton());
+
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toEqual({ name: 'Новая кампания', geo: ['AU'], offer_id: 103 });
+  });
+
+  it('позволяет повторить загрузку справочников', async () => {
+    failWith('GET', '/api/catalog', 502, 'keitaro_unavailable');
+    const { user, openAdvanced, select } = setup();
+    await screen.findByText(/Не удалось загрузить домены/);
 
     server.resetHandlers();
     mockCatalog();
@@ -202,7 +209,53 @@ describe('CreateCampaignPage: отправка', () => {
     fireEvent.submit(screen.getByRole('form', { name: 'Новая кампания' }));
     release();
 
-    await waitFor(() => expect(submitButton()).toBeEnabled());
+    expect(await screen.findByRole('heading', { name: 'Кампания создана' })).toBeInTheDocument();
+    expect(callsTo('POST', '/api/campaigns')).toBe(1);
+  });
+});
+
+describe('CreateCampaignPage: успех', () => {
+  it('показывает URL с копированием и ссылку в редактор', async () => {
+    mockCreate();
+    const { user, submitButton, fill } = setup();
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+    await fill('Летняя акция');
+
+    await user.click(submitButton());
+
+    expect(await screen.findByRole('heading', { name: 'Кампания создана' })).toBeInTheDocument();
+    expect(screen.getByText('Летняя акция')).toBeInTheDocument();
+    expect(screen.getByText('https://keitaro.test/new-alias')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Открыть в редакторе' })).toHaveAttribute(
+      'href',
+      '/campaigns/77',
+    );
+    expect(screen.queryByRole('form')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Скопировать URL' }));
+    expect(writeText).toHaveBeenCalledWith('https://keitaro.test/new-alias');
+    // Открытие карточки берёт кампанию из кэша — запросов за ней не было.
+    expect(callsTo('GET', '/api/campaigns/:id')).toBe(0);
+  });
+
+  it('«Создать ещё одну» возвращает пустую форму', async () => {
+    mockCatalog();
+    mockCreate();
+    const { user, nameInput, submitButton, openAdvanced, select, fill, waitForCatalog } = setup();
+    await waitForCatalog();
+    await fill();
+    await openAdvanced();
+    await user.selectOptions(select('Домен'), 'second.test');
+    await user.click(submitButton());
+
+    await user.click(await screen.findByRole('button', { name: 'Создать ещё одну' }));
+
+    expect(nameInput()).toHaveValue('');
+    expect(screen.queryByRole('list', { name: 'Выбранные страны' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Оффер' })).toHaveTextContent('Выберите оффер');
+    expect(screen.queryByRole('combobox', { name: 'Домен' })).not.toBeInTheDocument();
+    await openAdvanced();
+    expect(select('Домен')).toHaveValue('1');
+    expect(submitButton()).toBeEnabled();
     expect(callsTo('POST', '/api/campaigns')).toBe(1);
   });
 });

@@ -7,10 +7,11 @@ import { z } from 'zod';
 
 import { type ApiError, isApiError } from '@/api/errors';
 import { useCatalog, useCreateCampaign } from '@/api/hooks';
-import type { CatalogItem, CreateCampaignIn, ErrorField } from '@/api/types';
+import type { CampaignCreated, CatalogItem, CreateCampaignIn, ErrorField } from '@/api/types';
 import { CopyButton } from '@/components/CopyButton';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
   Form,
@@ -199,6 +200,36 @@ function CatalogSelect({ items, value, onChange, placeholder, allowEmpty, ...pro
   );
 }
 
+/** Результат создания: URL кампании и переход в редактор (CR-6). */
+function CreatedCard({ result, onReset }: { result: CampaignCreated; onReset: () => void }) {
+  const { campaign, url } = result;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle role="heading" aria-level={2}>
+          Кампания создана
+        </CardTitle>
+        <p className="break-words text-muted-foreground">{campaign.name}</p>
+      </CardHeader>
+      <CardContent className="space-y-1">
+        <p className="font-medium">URL кампании</p>
+        <div className="flex items-center gap-2">
+          <code className="min-w-0 flex-1 rounded-md bg-muted px-2 py-1 break-all">{url}</code>
+          <CopyButton value={url} label="Скопировать URL" />
+        </div>
+      </CardContent>
+      <CardFooter className="flex-col items-stretch gap-2 sm:flex-row">
+        <Button asChild>
+          <Link to={`/campaigns/${campaign.id}`}>Открыть в редакторе</Link>
+        </Button>
+        <Button type="button" variant="outline" onClick={onReset}>
+          Создать ещё одну
+        </Button>
+      </CardFooter>
+    </Card>
+  );
+}
+
 export function CreateCampaignPage() {
   const form = useForm<FormInput, unknown, FormOutput>({
     resolver: zodResolver(formSchema),
@@ -253,9 +284,27 @@ export function CreateCampaignPage() {
     }
   }
 
+  function startOver() {
+    create.reset();
+    form.reset();
+    setAdvancedOpen(false);
+  }
+
+  const heading = <h1 className="text-2xl font-semibold">Создать кампанию</h1>;
+
+  // Форма убрана, чтобы ту же кампанию нельзя было создать ещё раз случайным нажатием.
+  if (create.data) {
+    return (
+      <section className="mx-auto w-full max-w-xl space-y-6">
+        {heading}
+        <CreatedCard result={create.data} onReset={startOver} />
+      </section>
+    );
+  }
+
   return (
     <section className="mx-auto w-full max-w-xl space-y-6">
-      <h1 className="text-2xl font-semibold">Создать кампанию</h1>
+      {heading}
       <Form {...form}>
         <form
           noValidate
