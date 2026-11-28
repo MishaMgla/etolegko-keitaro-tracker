@@ -72,3 +72,56 @@ async def test_recovery_with_fake(
     finally:
         set_client(None)
         await client.aclose()
+
+
+async def test_crash_after_put_recovers_after_app_restart(
+    settings: Settings,
+    db: Path,
+    clock: ManualClock,
+    fake_keitaro_app: FastAPI,
+    fake_transport: FaultInjectingTransport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app import db as database
+    from app.main import create_app
+    from app.services import catalog, views
+    from tests.helpers import started_app, use_fake_keitaro
+
+    seeded = seed_video(fake_keitaro_app.state.fake)
+    remote = seeded["streams"][1]
+    stream_id = remote["id"]
+    async with database.write_tx() as session:
+        await factories.make_stream(session, id=stream_id, campaign_id=seeded["campaign"]["id"])
+        for offer, share in zip(remote["offers"], (32, 34, 34), strict=True):
+            await factories.make_binding(
+                session, stream_id, offer["offer_id"], share=share, base_share=offer["share"]
+            )
+
+    monkeypatch.setattr(catalog, "warmup_in_background", lambda app: None)
+    original_confirm = publisher.confirm
+
+    async def crash_once(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("crash after PUT")
+
+    first = create_app(settings)
+    use_fake_keitaro(first, fake_transport)
+    async with started_app(first):
+        monkeypatch.setattr(publisher, "confirm", crash_once)
+        with pytest.raises(RuntimeError, match="crash after PUT"):
+            await publisher.push(stream_id, False)
+    monkeypatch.setattr(publisher, "confirm", original_confirm)
+
+    second = create_app(settings)
+    use_fake_keitaro(second, fake_transport)
+    async with started_app(second):
+        async with database.read_session() as session:
+            view = await views.stream_view(session, stream_id)
+            assert view.push is not None and view.push.outcome_unknown
+        clock.advance(31)
+        assert (await recovery.recheck(stream_id)).status == "recovered"
+        async with database.read_session() as session:
+            record = (await session.scalars(select(StreamPush))).one()
+            assert record.status == "confirmed" and record.put_count == 1
+            events = await session.scalars(select(StreamEvent).where(StreamEvent.kind == "push"))
+            assert len(list(events)) == 1
+    assert fake_transport.forwarded_count("PUT", f"/streams/{stream_id}") == 1

@@ -194,3 +194,38 @@ async def test_recover_confirms_applied_snapshot_without_wait_or_resend(
         record = await s.get_one(StreamPush, push_id)
         assert record.status == "confirmed"
         assert len(list(await s.scalars(select(StreamEvent).where(StreamEvent.kind == "push")))) == 1
+
+
+@pytest.mark.parametrize(
+    ("applied", "elapsed", "expected"),
+    [(True, 0, "confirmed"), (False, 0, "settling"), (False, 31, "resend")],
+)
+async def test_resolve_from_list_in_transaction(
+    clock: ManualClock, applied: bool, elapsed: int, expected: str
+) -> None:
+    from app.models import StreamPush
+    from app.services import recovery
+    from app.services.merge import RawStream
+
+    async with db.write_tx() as session:
+        stream = await factories.make_stream(session)
+        await factories.make_binding(session, 5000, 18001, share=50, base_share=100)
+        await factories.make_binding(session, 5000, 18002, share=50, base_status="none")
+        push = await factories.make_pending_push(session, 5000, ambiguous_at=clock.now)
+        push_id = push.id
+        clock.advance(elapsed)
+        offers = (
+            [
+                {"offer_id": 18001, "state": "active", "share": 50},
+                {"offer_id": 18002, "state": "active", "share": 50},
+            ]
+            if applied
+            else [{"offer_id": 18001, "state": "active", "share": 100}]
+        )
+        assert (
+            await recovery.resolve_from_list(session, stream, RawStream(5000, "landings", offers), push)
+            == expected
+        )
+        assert push.status == ("confirmed" if applied else "pending")
+    async with db.read_session() as session:
+        assert (await session.get_one(StreamPush, push_id)).status == ("confirmed" if applied else "pending")
