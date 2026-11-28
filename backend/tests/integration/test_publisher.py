@@ -178,7 +178,7 @@ async def test_empty_stream_requires_confirmation(keitaro_mock: KeitaroMock) -> 
     ],
 )
 async def test_uneditable_stream_is_not_published(
-    keitaro_mock: KeitaroMock, stream_fields: dict[str, object], code: str, reason: str | None
+    keitaro_mock: KeitaroMock, stream_fields: dict[str, Any], code: str, reason: str | None
 ) -> None:
     async with database.write_tx() as s:
         await factories.make_stream(s, **stream_fields)
@@ -892,6 +892,96 @@ async def test_no_transaction_is_open_during_get(keitaro_mock: KeitaroMock) -> N
 
     result, _ = await run_concurrently(publisher.push(STREAM_ID, False), meanwhile())
 
+    assert result.status == "confirmed"
+    async with database.read_session() as s:
+        assert await count_rows(s, StreamOffer, stream_id=5001) == 1
+
+
+@pytest.mark.parametrize("payload", [
+    stream_payload(offers=[(18001, "weird", 50)]),
+    stream_payload(offers=BASE),
+    stream_payload(id=5001, offers=DRAFT),
+])
+async def test_invalid_put_response_is_ambiguous(
+    keitaro_mock: KeitaroMock, recover_calls: list[int], clock: ManualClock, payload: dict[str, Any]
+) -> None:
+    await seed_added_offer()
+    _, before = await load_state()
+    mock_get_base(keitaro_mock)
+    mock_put_stream(keitaro_mock, STREAM_ID, payload)
+    assert await publisher.push(STREAM_ID, False) == RECOVERED
+    record = await assert_left_pending(put_count=1)
+    assert record.ambiguous_at == clock.now
+    assert recover_calls == [record.id]
+    assert draft_and_base((await load_state())[1]) == draft_and_base(before)
+
+
+async def test_get_wrong_id_fails_without_changing_draft(keitaro_mock: KeitaroMock) -> None:
+    await seed_added_offer()
+    _, before = await load_state()
+    keitaro_mock.get("/streams/5000").respond(200, json=stream_payload(id=5001, offers=BASE))
+    error = await domain_error()
+    assert (error.code, error.http_status) == ("keitaro_error", 502)
+    await assert_closed("failed", "keitaro_error")
+    assert draft_and_base((await load_state())[1]) == draft_and_base(before)
+    assert keitaro_mock.calls == [("GET", "/streams/5000")]
+
+
+async def test_put_406_without_offer_id(keitaro_mock: KeitaroMock) -> None:
+    await seed_added_offer()
+    mock_get_base(keitaro_mock)
+    mock_put_stream(keitaro_mock, STREAM_ID, httpx.Response(406, json={"error": "refused"}))
+    error = await domain_error()
+    assert (error.code, error.http_status, error.context) == ("offer_rejected", 409, {"offer_id": None})
+    record = await assert_closed("failed", "offer_rejected", put_count=1)
+    assert record.error_context == {"offer_id": None}
+
+
+async def test_get_500_can_retry_unchanged_draft(keitaro_mock: KeitaroMock) -> None:
+    await seed_added_offer()
+    _, before = await load_state()
+    route = keitaro_mock.get("/streams/5000").respond(500, json={"error": "boom"})
+    assert (await domain_error()).code == "keitaro_error"
+    await assert_closed("failed", "keitaro_error")
+    assert keitaro_mock.calls == [("GET", "/streams/5000")]
+    assert draft_and_base((await load_state())[1]) == draft_and_base(before)
+    route.respond(200, json=stream_payload(offers=BASE))
+    mock_put_stream(keitaro_mock, STREAM_ID)
+    assert (await publisher.push(STREAM_ID, False)).status == "confirmed"
+
+
+async def test_only_changed_shares_are_published(keitaro_mock: KeitaroMock) -> None:
+    await seed_draft((18001, 60, 50), (18002, 40, 50))
+    mock_get_base(keitaro_mock)
+    mock_put_stream(keitaro_mock, STREAM_ID)
+    assert (await publisher.push(STREAM_ID, False)).status == "confirmed"
+    assert put_bodies(keitaro_mock) == [offer_rows((18001, "active", 60), (18002, "active", 40))]
+    _, rows = await load_state()
+    assert [(r.base_share, r.share) for r in rows] == [(60, 60), (40, 40)]
+
+
+async def test_no_transaction_is_open_during_put(keitaro_mock: KeitaroMock) -> None:
+    await seed_added_offer()
+    async with database.write_tx() as s:
+        await factories.make_stream(s, id=5001, position=3)
+    barrier = Barrier(2)
+    mock_get_base(keitaro_mock)
+
+    async def delayed_put(request: httpx.Request) -> httpx.Response:
+        await barrier.wait("put-sent")
+        await barrier.wait("answer")
+        return httpx.Response(200, json=stream_payload(offers=DRAFT))
+
+    keitaro_mock.put("/streams/5000").mock(side_effect=delayed_put)
+
+    async def meanwhile() -> None:
+        await barrier.wait("put-sent")
+        async with asyncio.timeout(1):
+            async with database.write_tx() as s:
+                await factories.make_binding(s, 5001, 18001)
+        await barrier.wait("answer")
+
+    result, _ = await run_concurrently(publisher.push(STREAM_ID, False), meanwhile())
     assert result.status == "confirmed"
     async with database.read_session() as s:
         assert await count_rows(s, StreamOffer, stream_id=5001) == 1

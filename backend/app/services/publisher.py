@@ -278,6 +278,10 @@ async def _check_remote(attempt: _Attempt) -> BeforePutDecision:
         await finish(push_id, "failed", error.code)
         raise _keitaro_failure(error) from error
 
+    if remote.id != attempt.stream_id:
+        await finish(push_id, "failed", "keitaro_error")
+        raise errors.keitaro_error()
+
     raw = remote.to_raw()
     problems = check_raw(raw)
     if problems:
@@ -309,15 +313,17 @@ async def _send_snapshot(attempt: _Attempt) -> Literal["applied", "ambiguous"]:
         for offer_id, state, share in attempt.snapshot.offers
     ]
     try:
-        await get_client().replace_stream_offers(attempt.stream_id, offers)
+        remote = await get_client().replace_stream_offers(attempt.stream_id, offers)
     except KeitaroNotFound:
         raise await _stream_deleted(push_id) from None
     except KeitaroValidationError as error:
-        if error.offer_id is None:
+        if error.offer_id is None and error.status != 406:
             # Подсвечивать нечего: обычный отказ Keitaro.
             await finish(push_id, "failed", error.code)
             raise _keitaro_failure(error) from error
         await finish(push_id, "failed", "offer_rejected", offer_id=error.offer_id)
+        if error.offer_id is None:
+            raise DomainError("offer_rejected", 409, "Keitaro отклонил оффер", {"offer_id": None}) from error
         raise errors.offer_rejected(error.offer_id) from error
     except KeitaroError as error:
         if error.may_have_applied:
@@ -326,6 +332,14 @@ async def _send_snapshot(attempt: _Attempt) -> Literal["applied", "ambiguous"]:
         # `KeitaroUnavailable` (запрос не ушёл), 401/403 и прочие отказы.
         await finish(push_id, "failed", error.code)
         raise _keitaro_failure(error) from error
+    raw = remote.to_raw()
+    if (
+        remote.id != attempt.stream_id
+        or check_raw(raw)
+        or snapshot.as_set(raw.offers) != snapshot.as_set(attempt.snapshot.offers)
+    ):
+        await mark_ambiguous(push_id)
+        return "ambiguous"
     return "applied"
 
 
@@ -443,7 +457,7 @@ async def finish(
     detail = _ERROR_DETAILS.get(code, _OTHER_FAILURE_DETAIL)
     if "duplicates" in problems:
         detail = _DUPLICATES_DETAIL
-    context = None if offer_id is None else {"offer_id": offer_id}
+    context = {"offer_id": offer_id} if code == "offer_rejected" else None
     record = await _close_pending(
         session,
         push_id,
