@@ -8,6 +8,7 @@ from tests.factories import make_binding, make_offer, make_pending_push, make_st
 async def test_actions_and_events(client: httpx.AsyncClient) -> None:
     async with write_tx() as s:
         await make_stream_with_offers(s)
+        await make_offer(s, id=18001)
         await make_offer(s, id=18004)
     base = "/api/streams/5000"
     response = await client.post(f"{base}/offers", json={"offer_id": 18004})
@@ -18,7 +19,9 @@ async def test_actions_and_events(client: httpx.AsyncClient) -> None:
     for action in ("pin", "unpin", "remove"):
         response = await client.post(f"{base}/offers/18001/{action}")
         assert response.status_code == 200
-    assert (await client.post(f"{base}/offers/18001/restore")).status_code == 200
+    response = await client.post(f"{base}/offers/18001/restore")
+    assert response.status_code == 200
+    assert response.json()["stream"]["offers"][0]["status"] == "active"
     assert (await client.post(f"{base}/normalize")).status_code == 200
     response = await client.post(f"{base}/cancel")
     assert response.status_code == 200
