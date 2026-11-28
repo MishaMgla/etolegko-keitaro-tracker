@@ -7,7 +7,8 @@ test('scenario-2: редактирование потока как в видео
   const card = page.getByRole('region', { name: 'Flow 2' });
   const row = (id: number) => card.locator(`tr[data-offer-id="${id}"]`);
   const share = async (id: number, value: string) => {
-    await expect(row(id).getByRole('cell').nth(3)).toHaveText(value);
+    // В ячейке есть подпись для мобильной вёрстки (на широком экране скрыта) и значок закрепления.
+    await expect(row(id).getByRole('cell').nth(3)).toHaveText(new RegExp(`^(Доля, %)?\\s*${value}(\\s*Закреплён)?$`));
   };
   const remote = async (offers: [number, number][]) => {
     const state = await fake.state();

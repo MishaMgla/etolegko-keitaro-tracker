@@ -6,6 +6,8 @@ test('scenario-1: создание кампании и переход в ред�
   await page.getByRole('button', { name: 'Гео' }).click();
   await page.getByRole('option', { name: /Австралия/ }).click();
   await page.keyboard.press('Escape');
+  // Закрываясь, список стран возвращает фокус; клик раньше этого закрыл бы список офферов.
+  await expect(page.getByRole('button', { name: 'Гео' })).toBeFocused();
   await page.getByRole('button', { name: 'Оффер' }).click();
   await page.getByRole('combobox', { name: 'Поиск оффера' }).fill('18001');
   await page.getByRole('option', { name: /18001/ }).click();

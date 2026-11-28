@@ -18,6 +18,8 @@ test('axe: основные страницы не имеют серьёзных 
   await page.getByRole('button', { name: 'Гео' }).click();
   await page.getByRole('option', { name: /Австралия/ }).click();
   await page.keyboard.press('Escape');
+  // Закрываясь, список стран возвращает фокус; клик раньше этого закрыл бы список офферов.
+  await expect(page.getByRole('button', { name: 'Гео' })).toBeFocused();
   await page.getByRole('button', { name: 'Оффер' }).click();
   await page.getByRole('combobox', { name: 'Поиск оффера' }).fill('18001');
   await page.getByRole('option', { name: /18001/ }).click();
@@ -39,6 +41,8 @@ test('мобильный редактор: добавление, архив и �
   await page.getByRole('button', { name: 'Гео' }).click();
   await page.getByRole('option', { name: /Австралия/ }).click();
   await page.keyboard.press('Escape');
+  // Закрываясь, список стран возвращает фокус; клик раньше этого закрыл бы список офферов.
+  await expect(page.getByRole('button', { name: 'Гео' })).toBeFocused();
   await page.getByRole('button', { name: 'Оффер' }).click();
   await page.getByRole('combobox', { name: 'Поиск оффера' }).fill('18001');
   await page.getByRole('option', { name: /18001/ }).click();
@@ -94,6 +98,8 @@ test('создание и редактирование кампании с кл�
   await expect(page.getByRole('option', { name: /Австралия/ })).toBeVisible();
   await page.keyboard.press('Enter');
   await page.keyboard.press('Escape');
+  // Закрываясь, список стран возвращает фокус; клик раньше этого закрыл бы список офферов.
+  await expect(page.getByRole('button', { name: 'Гео' })).toBeFocused();
   await activate(page.getByRole('button', { name: 'Оффер' }));
   await page.keyboard.type('18001');
   await expect(page.getByRole('option', { name: /18001/ })).toBeVisible();
