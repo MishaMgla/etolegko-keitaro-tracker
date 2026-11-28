@@ -2,20 +2,25 @@
 
 import asyncio
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import FastAPI
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.sqlite import insert
 
 from app import clock, db, errors
+from app import logging as app_logging
 from app.api.schemas import CatalogResponse, OfferItem, OffersStatus
+from app.config import get_settings
 from app.keitaro import provider
 from app.keitaro.client import KeitaroClient
 from app.keitaro.errors import KeitaroError
 from app.keitaro.schemas import KOffer
 from app.models import Offer
 from app.queries import get_meta, set_meta
+from app.services import background
+
+_logger = app_logging.get_logger(__name__)
 
 _SYNCED_AT_KEY = "offers_synced_at"
 
@@ -102,8 +107,22 @@ async def _replace_cache(offers: list[KOffer]) -> tuple[int, datetime]:
 
 
 async def ensure_offers_fresh() -> None:
-    """Обновить кэш, если он старше `OFFERS_CACHE_TTL_SECONDS`."""
-    raise NotImplementedError
+    """Обновить кэш, если он пуст или старше `OFFERS_CACHE_TTL_SECONDS`."""
+    if await _is_fresh():
+        return
+    memory = _current_memory()
+    async with memory.offers_lock:
+        # Пока ждали блокировку, кэш мог обновить другой вызов.
+        if not await _is_fresh():
+            await _refresh_locked(memory)
+
+
+async def _is_fresh() -> bool:
+    count, synced_at = await _cache_state()
+    if count == 0 or synced_at is None:
+        return False
+    ttl = timedelta(seconds=get_settings().offers_cache_ttl_seconds)
+    return clock.now() - synced_at < ttl
 
 
 def warmup_in_background(app: FastAPI) -> None:
@@ -112,6 +131,15 @@ def warmup_in_background(app: FastAPI) -> None:
     Запущенную задачу сразу регистрирует через `services.background.register` — приложение отменит её
     при остановке.
     """
+    background.register(app, asyncio.create_task(_warmup(), name="catalog_warmup"))
+
+
+async def _warmup() -> None:
+    # Запуск приложения не зависит от Keitaro: неудача остаётся в логе и в `last_error` каталога.
+    try:
+        await ensure_offers_fresh()
+    except Exception:
+        _logger.warning("catalog_warmup_failed", exc_info=True)
 
 
 async def search_offers(q: str, limit: int, exclude_stream_id: int | None) -> list[OfferItem]:

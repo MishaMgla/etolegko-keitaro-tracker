@@ -6,6 +6,7 @@ from typing import Any
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import select
 
 from app import db as database
@@ -17,7 +18,7 @@ from app.models import Offer
 from app.queries import get_meta
 from app.services import catalog
 from tests.factories import make_offer
-from tests.helpers import ManualClock
+from tests.helpers import ManualClock, capture_logs, started_app
 from tests.keitaro_mock import KeitaroMock, load_fixture
 
 
@@ -179,3 +180,129 @@ async def test_concurrent_refreshes_do_not_overlap(keitaro: KeitaroMock) -> None
     await asyncio.gather(catalog.refresh_offers(), catalog.refresh_offers())
 
     assert peak == 1
+
+
+# --- TTL ---
+
+
+async def test_ensure_fresh_calls_keitaro_only_after_ttl(
+    keitaro: KeitaroMock, settings: Settings, clock: ManualClock
+) -> None:
+    keitaro.get("/offers").respond(json=load_fixture("offers_sample.json"))
+    await catalog.refresh_offers()
+    keitaro.reset_calls()
+
+    await catalog.ensure_offers_fresh()
+    clock.advance(settings.offers_cache_ttl_seconds - 1)
+    await catalog.ensure_offers_fresh()
+    assert keitaro.calls == []
+
+    clock.advance(2)  # всего TTL + 1
+    await catalog.ensure_offers_fresh()
+    await catalog.ensure_offers_fresh()
+
+    assert keitaro.calls == [("GET", "/offers")]
+    assert (await catalog.offers_status()).synced_at == clock.now
+
+
+async def test_ensure_fresh_fills_empty_cache(keitaro: KeitaroMock, clock: ManualClock) -> None:
+    route = keitaro.get("/offers")
+    route.side_effect = [
+        httpx.Response(200, json=[]),
+        httpx.Response(200, json=[offer_payload(1)]),
+    ]
+    await catalog.ensure_offers_fresh()
+
+    # Синхронизация свежая, но кэш пуст — спрашиваем снова.
+    await catalog.ensure_offers_fresh()
+
+    assert list(await cached_offers()) == [1]
+    assert len(keitaro.calls) == 2
+
+
+async def test_concurrent_ensure_fresh_calls_keitaro_once(keitaro: KeitaroMock) -> None:
+    keitaro.get("/offers").respond(json=[offer_payload(1)])
+
+    await asyncio.gather(*(catalog.ensure_offers_fresh() for _ in range(5)))
+
+    assert keitaro.calls == [("GET", "/offers")]
+
+
+async def test_ensure_fresh_raises_and_keeps_stale_cache(
+    keitaro: KeitaroMock, settings: Settings, clock: ManualClock
+) -> None:
+    route = keitaro.get("/offers")
+    route.side_effect = [httpx.Response(200, json=[offer_payload(1)]), httpx.Response(500)]
+    await catalog.ensure_offers_fresh()
+    clock.advance(settings.offers_cache_ttl_seconds + 1)
+
+    with pytest.raises(DomainError) as caught:
+        await catalog.ensure_offers_fresh()
+
+    assert caught.value.code == "keitaro_error"
+    assert list(await cached_offers()) == [1]
+
+
+# --- Прогрев при запуске ---
+
+
+async def finish_warmup(app: FastAPI) -> None:
+    [task] = [task for task in app.state.background_tasks if task.get_name() == "catalog_warmup"]
+    async with asyncio.timeout(5):
+        await task
+
+
+@pytest.mark.catalog_warmup
+async def test_startup_warmup_fills_cache_once_per_ttl(
+    unstarted_app: FastAPI, db: object, keitaro_mock: KeitaroMock, clock: ManualClock
+) -> None:
+    keitaro_mock.get("/offers").respond(json=load_fixture("offers_sample.json"))
+
+    async with started_app(unstarted_app):
+        await finish_warmup(unstarted_app)
+        assert (await catalog.offers_status()).count == len(load_fixture("offers_sample.json"))
+    assert keitaro_mock.calls == [("GET", "/offers")]
+    keitaro_mock.reset_calls()
+
+    # Повторный запуск в пределах TTL — без вызовов Keitaro.
+    async with started_app(unstarted_app):
+        await finish_warmup(unstarted_app)
+
+    assert keitaro_mock.calls == []
+
+
+@pytest.mark.catalog_warmup
+async def test_startup_does_not_wait_for_keitaro(
+    unstarted_app: FastAPI, db: object, keitaro_mock: KeitaroMock
+) -> None:
+    requested = asyncio.Event()
+
+    async def hang(_request: httpx.Request) -> httpx.Response:
+        requested.set()
+        await asyncio.Event().wait()
+        raise AssertionError("недостижимо")
+
+    keitaro_mock.get("/offers").mock(side_effect=hang)
+
+    async with asyncio.timeout(5):
+        async with started_app(unstarted_app):
+            await requested.wait()
+        # Выход из блока отменил зависшую задачу.
+
+    assert unstarted_app.state.background_tasks == []
+
+
+@pytest.mark.catalog_warmup
+async def test_startup_warmup_failure_is_only_logged(
+    unstarted_app: FastAPI, db: object, keitaro_mock: KeitaroMock
+) -> None:
+    keitaro_mock.get("/offers").respond(500, json={"error": "boom"})
+
+    with capture_logs() as logs:
+        async with started_app(unstarted_app):
+            await finish_warmup(unstarted_app)
+            status = await catalog.offers_status()
+
+    assert (status.count, status.synced_at) == (0, None)
+    assert status.last_error is not None
+    assert [event["log_level"] for event in logs if event["event"] == "catalog_warmup_failed"] == ["warning"]
