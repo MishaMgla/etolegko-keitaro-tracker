@@ -2,10 +2,12 @@
 
 from app import db, errors
 from app.api.schemas import CampaignCreated, CreateCampaignIn
+from app.config import get_settings
 from app.countries import is_valid_country
 from app.keitaro.errors import KeitaroError
 from app.keitaro.provider import get_client
 from app.keitaro.schemas import KCampaign, KCampaignCreate
+from app.locks import campaign_locks
 from app.models import Offer
 from app.services import catalog
 
@@ -67,4 +69,6 @@ async def _create_remote(input: CreateCampaignIn) -> KCampaign:
 async def create_campaign(input: CreateCampaignIn) -> CampaignCreated:
     """Проверить вход, создать кампанию и два потока, сохранить локально; при сбое — откатить."""
     input = await _resolve_references(await _validate_input(input))
-    raise NotImplementedError
+    campaign = await _create_remote(input)
+    async with campaign_locks.holding_wait(campaign.id, 2 * get_settings().keitaro_timeout_seconds):
+        raise NotImplementedError

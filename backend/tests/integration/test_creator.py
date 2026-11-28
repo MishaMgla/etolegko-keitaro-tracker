@@ -93,3 +93,42 @@ async def test_create_remote_timeout_reports_unknown_outcome(monkeypatch: pytest
     assert caught.value.http_status == 502
     assert caught.value.context["step"] == "create_campaign"
     assert caught.value.context["may_exist"] is True
+
+
+async def test_create_waits_for_campaign_lock_and_releases_it(
+    monkeypatch: pytest.MonkeyPatch, settings: object
+) -> None:
+    import asyncio
+
+    from app.keitaro.schemas import KCampaign
+    from app.locks import campaign_locks
+    from app.services import creator
+
+    body = CreateCampaignIn(
+        name="Test", geo=["AU"], offer_id=42, domain_id=1, group_id=2, traffic_source_id=3
+    )
+
+    async def validate(input: CreateCampaignIn) -> CreateCampaignIn:
+        return input
+
+    monkeypatch.setattr(creator, "_validate_input", validate)
+
+    async def create_remote(input: CreateCampaignIn) -> KCampaign:
+        return KCampaign(id=123, name=input.name, alias="test")
+
+    monkeypatch.setattr(creator, "_create_remote", create_remote)
+    await campaign_locks.acquire_wait(123, 1)
+    task = asyncio.create_task(creator.create_campaign(body))
+    try:
+        for _ in range(100):
+            if campaign_locks._waiting[123]:
+                break
+            await asyncio.sleep(0.01)
+        assert campaign_locks._waiting[123] == 1
+    finally:
+        campaign_locks.release(123)
+    with pytest.raises(NotImplementedError):
+        await task
+    lock = await campaign_locks.try_acquire(123)
+    assert lock.locked()
+    campaign_locks.release(123)
