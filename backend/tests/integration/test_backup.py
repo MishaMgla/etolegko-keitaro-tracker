@@ -62,6 +62,7 @@ async def test_backup_restores_running_app(
         "DATA_DIR": str(settings.data_dir),
         "KEITARO_PROFILE": "fake",
         "KEITARO_API_KEY": "test-key-123",
+        "KEITARO_BASE_URL": settings.keitaro_base_url,
         "LOG_FILE_ENABLED": "false",
     }
     script = Path(__file__).resolve().parents[3] / "scripts" / "backup.py"  # noqa: ASYNC240
