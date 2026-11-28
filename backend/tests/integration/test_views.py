@@ -1,19 +1,29 @@
 """`services.views`: `CampaignView` и `StreamView` для любых состояний данных."""
 
-import pytest
+from datetime import timedelta
+from typing import Any
 
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app import queries
 from app.api.schemas import OfferRowChanged, StreamView
+from app.config import Settings, override_settings
 from app.db import read_session, write_tx
 from app.errors import DomainError
+from app.locks import campaign_locks
+from app.models import StreamPush
 from app.services import views
 from app.services.shares import ShareRow, recompute
 from tests.factories import (
     make_binding,
     make_campaign,
     make_offer,
+    make_pending_push,
     make_stream,
     make_stream_with_offers,
 )
+from tests.helpers import ManualClock
 
 STREAM_ID = 5000
 
@@ -253,3 +263,111 @@ async def test_readonly_reason(campaign_deleted: bool, flags: dict[str, bool], r
         await make_stream_with_offers(s, **flags)
 
     assert (await _view()).readonly_reason == reason
+
+
+# --- Незавершённая публикация ---
+
+
+async def _stream_with_pending(**fields: Any) -> int:
+    async with write_tx() as s:
+        await make_stream_with_offers(s)
+        push = await make_pending_push(s, STREAM_ID, **fields)
+        return push.id
+
+
+async def test_stream_without_pushes_has_no_push_state() -> None:
+    async with write_tx() as s:
+        await make_stream_with_offers(s)
+
+    assert (await _view()).push is None
+
+
+async def test_running_push_has_known_outcome(clock: ManualClock) -> None:
+    push_id = await _stream_with_pending()
+    campaign_locks.in_flight_pushes.add(push_id)
+
+    push = (await _view()).push
+
+    assert push is not None
+    assert (push.status, push.outcome_unknown, push.settling_until) == ("pending", False, None)
+    assert push.started_at == clock.now
+
+
+async def test_abandoned_push_has_unknown_outcome() -> None:
+    push_id = await _stream_with_pending()
+    campaign_locks.in_flight_pushes.add(push_id + 1)
+
+    push = (await _view()).push
+
+    assert push is not None
+    assert push.outcome_unknown is True
+
+
+async def test_recorded_unknown_outcome_wins_over_running_push() -> None:
+    push_id = await _stream_with_pending(outcome_unknown=True)
+    campaign_locks.in_flight_pushes.add(push_id)
+
+    push = (await _view()).push
+
+    assert push is not None
+    assert push.outcome_unknown is True
+
+
+@pytest.mark.parametrize("settle_seconds", [30, 90])
+async def test_settling_until_counts_from_ambiguous_put(
+    settings: Settings, clock: ManualClock, settle_seconds: int
+) -> None:
+    started = clock.now
+    ambiguous = started + timedelta(seconds=7)
+    await _stream_with_pending(ambiguous_at=ambiguous)
+
+    with override_settings(settings.model_copy(update={"push_settle_seconds": settle_seconds})):
+        push = (await _view()).push
+
+    assert push is not None
+    assert push.settling_until == ambiguous + timedelta(seconds=settle_seconds)
+    assert push.started_at == started
+
+
+async def test_push_finished_while_reading_is_not_reported_as_abandoned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    push_id = await _stream_with_pending()
+    campaign_locks.in_flight_pushes.add(push_id)
+    find_pending = queries.find_pending
+
+    async def finish_during_read(session: AsyncSession, stream_id: int) -> StreamPush | None:
+        found = await find_pending(session, stream_id)
+        campaign_locks.in_flight_pushes.discard(push_id)
+        return found
+
+    monkeypatch.setattr(queries, "find_pending", finish_during_read)
+
+    push = (await _view()).push
+
+    assert push is not None
+    assert push.outcome_unknown is False
+
+
+async def test_push_started_while_reading_is_not_reported_as_abandoned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    push_id = await _stream_with_pending()
+    find_pending = queries.find_pending
+
+    async def start_during_read(session: AsyncSession, stream_id: int) -> StreamPush | None:
+        campaign_locks.in_flight_pushes.add(push_id)
+        return await find_pending(session, stream_id)
+
+    monkeypatch.setattr(queries, "find_pending", start_during_read)
+
+    push = (await _view()).push
+
+    assert push is not None
+    assert push.outcome_unknown is False
+
+
+async def test_finished_push_is_not_pending() -> None:
+    await _stream_with_pending(status="confirmed")
+
+    assert (await _view()).push is None

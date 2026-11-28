@@ -3,13 +3,16 @@
 Только читает: транзакцией управляет вызывающий (`app.db.read_session`), Keitaro не вызывается.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
+from datetime import timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import errors, queries
-from app.api.schemas import CampaignView, OfferRow, OfferRowChanged, StreamView
+from app.api.schemas import CampaignView, OfferRow, OfferRowChanged, StreamPushState, StreamView
+from app.config import get_settings
 from app.errors import ReadonlyReason
+from app.locks import campaign_locks
 from app.models import Campaign, Offer, Stream, StreamOffer
 
 _OFFER_SCHEMA = "landings"
@@ -17,19 +20,23 @@ _OFFER_SCHEMA = "landings"
 
 async def stream_view(session: AsyncSession, stream_id: int) -> StreamView:
     """Поток для карточки; нет такого потока — 404 `stream_not_found`."""
+    running = frozenset(campaign_locks.in_flight_pushes)
     stream = await queries.load_stream(session, stream_id)
     if stream is None:
         raise errors.stream_not_found(stream_id)
     # Кампания есть всегда: это гарантирует внешний ключ `streams.campaign_id`.
     campaign = await session.get_one(Campaign, stream.campaign_id)
-    return await _build_stream(session, campaign, stream)
+    return await _build_stream(session, campaign, stream, running)
 
 
 async def campaign_view(session: AsyncSession, campaign_id: int) -> CampaignView:
     raise NotImplementedError
 
 
-async def _build_stream(session: AsyncSession, campaign: Campaign, stream: Stream) -> StreamView:
+async def _build_stream(
+    session: AsyncSession, campaign: Campaign, stream: Stream, running: Set[int]
+) -> StreamView:
+    """`running` — снимок `in_flight_pushes`, снятый до первого чтения из БД (см. `_push_state`)."""
     is_offer_stream = stream.schema == _OFFER_SCHEMA
     # Привязки не офферного потока (например, бывшего `landings`) не показываются и ни на что не влияют.
     bindings = await queries.load_bindings(session, stream.id) if is_offer_stream else []
@@ -53,7 +60,7 @@ async def _build_stream(session: AsyncSession, campaign: Campaign, stream: Strea
         # Независимо от `dirty`: неверная сумма может прийти и из самого Keitaro.
         share_sum_invalid=bool(active_shares) and active_share_sum != 100,
         active_share_sum=active_share_sum,
-        push=None,
+        push=await _push_state(session, stream.id, running),
         last_push_error=None,
         shares_changed=any(row.changed.share for row in rows),
         offers=rows,
@@ -101,3 +108,21 @@ def _offer_rows(bindings: list[StreamOffer], catalog: Mapping[int, Offer]) -> li
             )
         )
     return rows
+
+
+async def _push_state(session: AsyncSession, stream_id: int, running: Set[int]) -> StreamPushState | None:
+    """Незавершённая публикация потока, если она есть."""
+    push = await queries.find_pending(session, stream_id)
+    if push is None:
+        return None
+    # Публикация могла начаться или закончиться, пока читалась база, поэтому «выполняется» — это и в
+    # снимке до чтения, и в текущем множестве: иначе только что завершённая выглядела бы брошенной.
+    is_running = push.id in running or push.id in campaign_locks.in_flight_pushes
+    settle = timedelta(seconds=get_settings().push_settle_seconds)
+    return StreamPushState(
+        status="pending",
+        # Брошенная публикация (процесс упал) неоднозначна, даже если это ещё не записано в БД.
+        outcome_unknown=push.outcome_unknown or not is_running,
+        settling_until=None if push.ambiguous_at is None else push.ambiguous_at + settle,
+        started_at=push.created_at,
+    )
