@@ -137,10 +137,13 @@ async def resend(push_id: int) -> PushResult:
     async with db.write_tx() as s:
         push = await s.get_one(StreamPush, push_id)
         attempt = publisher._Attempt(push.id, push.stream_id, (), _snapshot(push))
+        # Отметка пишется раньше отправки, а процесс может упасть между ними или уже во время неё.
+        # Запрос уходит не позже чем через таймаут клиента — от этого момента и считается ожидание.
+        latest_send = clock.now() + timedelta(seconds=get_settings().keitaro_timeout_seconds)
         await s.execute(
             update(StreamPush)
             .where(StreamPush.id == push_id, StreamPush.status == "pending")
-            .values(put_count=StreamPush.put_count + 1, ambiguous_at=clock.now())
+            .values(put_count=StreamPush.put_count + 1, ambiguous_at=latest_send)
         )
     async with publisher._ambiguous_if_interrupted(push_id):
         outcome = await publisher._send_snapshot(attempt)

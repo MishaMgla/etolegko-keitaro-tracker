@@ -249,3 +249,15 @@ async def test_fetch_duplicate_waits_then_conflicts(keitaro_mock: KeitaroMock, c
     await sync.fetch(1000)
     push, stream, events = await state(push_id)
     assert push.status == "conflict" and stream.has_duplicates and not events
+
+
+async def test_changed_schema_before_deadline_keeps_offer_stream(
+    keitaro_mock: KeitaroMock, clock: ManualClock
+) -> None:
+    push_id = await seed(clock)
+    mock_list_streams(keitaro_mock, 1000, [stream_payload(schema="redirect")])
+
+    await sync.fetch(1000)
+
+    push, stream, events = await state(push_id)
+    assert (push.status, stream.schema, events) == ("pending", "landings", [])

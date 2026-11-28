@@ -81,7 +81,7 @@ async def create_campaign(input: CreateCampaignIn) -> CampaignCreated:
     step = "create_campaign"
     acquired = False
     try:
-        if not campaign.domain:
+        if not (campaign.domain or "").strip():
             raise ValueError("Keitaro вернул кампанию без домена")
         step = "create_flow_1"
         await campaign_locks.acquire_wait(campaign.id, 2 * get_settings().keitaro_timeout_seconds)

@@ -305,6 +305,7 @@ async def _apply_stream(
         or stream.invalid_remote_state
         or bool(await load_bindings(session, stream.id))
     )
+    previous_schema = None if stream is None else stream.schema
     if stream is None:
         stream = Stream(
             id=raw.stream_id, has_duplicates=False, invalid_remote_state=False, normalize_pending=False
@@ -328,6 +329,9 @@ async def _apply_stream(
             session, stream, raw, pending, read_started_at=read_started_at
         )
         if outcome == "settling":
+            # Исход не разобран — схема остаётся прежней: иначе после подтверждения карточка скрыла бы офферы.
+            if previous_schema is not None:
+                stream.schema = previous_schema
             return [_push_checking(stream)]
         # Поток прочитан и разобран позже, чем закрылась попытка: старая ошибка конфликта уже неактуальна.
         stream.fetched_at = clock.now()
