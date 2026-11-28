@@ -15,6 +15,15 @@ function campaignsWithStream(streamId: number) {
   };
 }
 
+export function streamCampaignVersions(queryClient: QueryClient, streamId: number): Map<string, number> {
+  return new Map(
+    queryClient
+      .getQueryCache()
+      .findAll(campaignsWithStream(streamId))
+      .map((query) => [query.queryHash, query.state.dataUpdateCount]),
+  );
+}
+
 /** История и подсказки офферов этого потока после действия над ним устарели. */
 function invalidateStreamDerived(queryClient: QueryClient, streamId: number): void {
   void queryClient.invalidateQueries({ queryKey: queryKeys.events(streamId) });
@@ -29,18 +38,25 @@ export async function applyStreamResult(
   queryClient: QueryClient,
   streamId: number,
   { stream, notices }: StreamMutationResult,
+  versions: Map<string, number> | undefined,
 ): Promise<void> {
   const filters = campaignsWithStream(streamId);
   // Начатое раньше чтение карточки не должно перезаписать свежий поток старым.
   await queryClient.cancelQueries(filters);
-  queryClient.setQueriesData<CampaignView>(
-    filters,
-    (campaign) =>
-      campaign && {
-        ...campaign,
-        streams: campaign.streams.map((item) => (item.id === stream.id ? stream : item)),
-      },
-  );
+  for (const query of queryClient.getQueryCache().findAll(filters)) {
+    if (versions?.get(query.queryHash) !== query.state.dataUpdateCount) {
+      void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true });
+    } else {
+      queryClient.setQueryData<CampaignView>(
+        query.queryKey,
+        (campaign) =>
+          campaign && {
+            ...campaign,
+            streams: campaign.streams.map((item) => (item.id === stream.id ? stream : item)),
+          },
+      );
+    }
+  }
   invalidateStreamDerived(queryClient, streamId);
   showNotices(notices);
 }

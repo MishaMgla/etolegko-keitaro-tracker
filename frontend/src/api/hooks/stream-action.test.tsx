@@ -14,7 +14,7 @@ import { callsTo, failWith, server } from '@/test/msw';
 import { createWrapper, renderWithProviders } from '@/test/render';
 
 import type { CampaignView } from '../types';
-import { useCampaign } from './campaigns';
+import { useCampaign, useFetchCampaign } from './campaigns';
 import { queryKeys } from './keys';
 import { useOffers } from './offers';
 import { type StreamAction, useStreamAction } from './stream-action';
@@ -54,6 +54,37 @@ describe('useStreamAction', () => {
     await waitFor(() => expect(result.current.campaign.data?.streams[1]).toEqual(updated));
     expect(queryClient.getQueryData(queryKeys.campaign(2))).toBe(other);
     expect(callsTo('GET', '/api/campaigns/1')).toBe(1);
+  });
+
+  it('перечитывает карточку, если Fetch обновил её до ответа Add', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetched = makeCampaignView({ name: 'После Fetch' });
+    const current = makeCampaignView({ name: 'Из базы' });
+    server.use(
+      http.post('/api/streams/11/offers', async () => {
+        await gate;
+        return HttpResponse.json(makeStreamMutationResult({ stream: makeStreamView({ dirty: true }) }));
+      }),
+      http.post('/api/campaigns/1/fetch', () => HttpResponse.json({ campaign: fetched, notices: [] })),
+    );
+    const { Wrapper } = createWrapper();
+    const { result } = renderHook(
+      () => ({ card: useCampaign(1), action: useStreamAction(11), fetch: useFetchCampaign(1) }),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(result.current.card.isSuccess).toBe(true));
+    const pending = result.current.action.mutateAsync({ type: 'add', offerId: 103 });
+    await waitFor(() => expect(callsTo('POST', '/api/streams/11/offers')).toBe(1));
+    await result.current.fetch.mutateAsync();
+    await waitFor(() => expect(result.current.card.data).toEqual(fetched));
+    server.use(http.get('/api/campaigns/1', () => HttpResponse.json(current)));
+    release();
+    await pending;
+    await waitFor(() => expect(result.current.card.data).toEqual(current));
+    expect(callsTo('GET', '/api/campaigns/1')).toBe(2);
   });
 
   it.each(['remove', 'restore', 'pin', 'unpin'] as const)('%s вызывает свой эндпоинт', async (type) => {

@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { request } from '../client';
 import type { StreamMutationResult, StreamOfferRequest } from '../types';
 import { mutationKeys } from './keys';
-import { applyStreamResult, refreshAfterStreamError } from './stream-cache';
+import { applyStreamResult, refreshAfterStreamError, streamCampaignVersions } from './stream-cache';
 
 /** Локальное действие над черновиком потока. */
 export type StreamAction =
@@ -34,7 +34,8 @@ export function useStreamAction(streamId: number) {
   return useMutation({
     mutationKey: mutationKeys.streamAction(streamId),
     mutationFn: (action: StreamAction) => sendStreamAction(streamId, action),
-    onSuccess: (result) => applyStreamResult(queryClient, streamId, result),
+    onMutate: () => streamCampaignVersions(queryClient, streamId),
+    onSuccess: (result, _variables, versions) => applyStreamResult(queryClient, streamId, result, versions),
     onError: () => refreshAfterStreamError(queryClient, streamId),
   });
 }
