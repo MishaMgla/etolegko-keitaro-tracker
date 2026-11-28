@@ -1,8 +1,10 @@
+import { StatusCards } from './StatusCards';
+
 export function SystemPage() {
   return (
-    <section className="space-y-2">
+    <section className="space-y-6">
       <h1 className="text-2xl font-semibold">Система</h1>
-      <p className="text-muted-foreground">Скоро здесь будет состояние сервиса и журнал ошибок.</p>
+      <StatusCards />
     </section>
   );
 }
