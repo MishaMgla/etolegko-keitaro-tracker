@@ -66,11 +66,15 @@ describe('Layout', () => {
   });
 
   // OBS-6: макет и карточка не должны тянуть запросы, которые ходят в Keitaro.
-  it.each(['/', '/campaigns/1'])('на %s не запрашивает список кампаний и справочники', async (route) => {
-    renderApp(route);
-    await screen.findByText('Профиль: fake');
+  // `/` — страница списка кампаний (W2-10) и обязана запрашивать список; Layout сам по себе — нет.
+  it.each(['/system', '/campaigns/1'])(
+    'на %s не запрашивает список кампаний и справочники',
+    async (route) => {
+      renderApp(route);
+      await screen.findByText('Профиль: fake');
 
-    expect(callsTo('GET', '/api/catalog')).toBe(0);
-    expect(callsTo('GET', '/api/campaigns')).toBe(0);
-  });
+      expect(callsTo('GET', '/api/catalog')).toBe(0);
+      expect(callsTo('GET', '/api/campaigns')).toBe(0);
+    },
+  );
 });
