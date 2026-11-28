@@ -99,3 +99,50 @@ async def test_timeout_does_not_retry_or_delete(client: httpx.AsyncClient, keita
     assert response.status_code == 502
     assert response.json()["context"]["may_exist"] is True
     assert keitaro_mock.calls == [("POST", "/campaigns")]
+
+
+@pytest.mark.parametrize(
+    ("failure", "code", "status"),
+    [
+        (httpx.Response(401, json={"error": "denied"}), "keitaro_auth_failed", 401),
+        (httpx.Response(500, json={"error": "failed"}), "keitaro_error", 500),
+        (httpx.ReadTimeout("timeout"), "keitaro_unavailable", None),
+    ],
+)
+async def test_flow_failure_preserves_keitaro_error(
+    client: httpx.AsyncClient,
+    keitaro_mock: KeitaroMock,
+    failure: httpx.Response | Exception,
+    code: str,
+    status: int | None,
+) -> None:
+    async with db.write_tx() as session:
+        await make_offer(session, id=42)
+    keitaro_mock.post("/campaigns").respond(201, json=campaign_payload())
+    keitaro_mock.post("/streams").mock(side_effect=[failure])
+    keitaro_mock.delete("/campaigns/1000").respond(204)
+    response = await client.post("/api/campaigns", json=BODY)
+    assert response.status_code == 502
+    body = response.json()
+    assert body["code"] == code
+    assert body["context"]["step"] == "create_flow_1"
+    assert body["context"]["rolled_back"] is True
+    assert body["context"].get("keitaro_status") == status
+    assert body["context"]["keitaro_message"]
+
+
+async def test_invalid_flow2_rolls_back(client: httpx.AsyncClient, keitaro_mock: KeitaroMock) -> None:
+    async with db.write_tx() as session:
+        await make_offer(session, id=42)
+    keitaro_mock.post("/campaigns").respond(201, json=campaign_payload())
+    keitaro_mock.post("/streams").mock(
+        side_effect=[
+            httpx.Response(201, json=stream_payload(5001, schema="redirect")),
+            httpx.Response(201, json=stream_payload(5002, offers=[(42, "active", 50)])),
+        ]
+    )
+    keitaro_mock.delete("/campaigns/1000").respond(204)
+    response = await client.post("/api/campaigns", json=BODY)
+    assert response.status_code == 502
+    assert response.json()["context"]["step"] == "create_flow_2"
+    assert response.json()["context"]["rolled_back"] is True

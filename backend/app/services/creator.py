@@ -1,5 +1,6 @@
 """Создаватор: кампания с двумя потоками и откат при сбое (`docs/implementation/05-editor-engine.md`)."""
 
+import asyncio
 import logging
 
 from app import clock, db, errors, metrics
@@ -12,7 +13,8 @@ from app.keitaro.schemas import KCampaign, KCampaignCreate, KFilter, KOfferBindi
 from app.locks import campaign_locks
 from app.models import Campaign, Offer, OperationLog
 from app.observability import get_request_id
-from app.services import catalog, sync, views
+from app.services import catalog, snapshot, sync, views
+from app.services.push_decision import check_raw
 
 logger = logging.getLogger(__name__)
 
@@ -75,63 +77,74 @@ async def create_campaign(input: CreateCampaignIn) -> CampaignCreated:
     """Проверить вход, создать кампанию и два потока, сохранить локально; при сбое — откатить."""
     input = await _resolve_references(await _validate_input(input))
     campaign = await _create_remote(input)
-    async with campaign_locks.holding_wait(campaign.id, 2 * get_settings().keitaro_timeout_seconds):
-        client = get_client()
-        step = "create_flow_1"
-        try:
-            flow1 = await client.create_stream(
-                KStreamCreate(
+    client = get_client()
+    step = "create_flow_1"
+    acquired = False
+    try:
+        await campaign_locks.acquire_wait(campaign.id, 2 * get_settings().keitaro_timeout_seconds)
+        acquired = True
+        flow1 = await client.create_stream(
+            KStreamCreate(
+                campaign_id=campaign.id,
+                name="Flow 1",
+                position=1,
+                schema_="redirect",
+                action_payload="https://google.com",
+                filters=[KFilter(name="country", mode="accept", payload=input.geo)],
+            )
+        )
+        step = "create_flow_2"
+        flow2 = await client.create_stream(
+            KStreamCreate(
+                campaign_id=campaign.id,
+                name="Flow 2",
+                position=2,
+                schema_="landings",
+                offers=[KOfferBinding(offer_id=input.offer_id, share=100, state="active")],
+            )
+        )
+        raw = flow2.to_raw()
+        if check_raw(raw) or snapshot.as_set(raw.offers) != {(input.offer_id, "active", 100)}:
+            raise ValueError("Некорректный ответ Flow 2")
+        step = "save_local"
+        async with db.write_tx() as session:
+            await sync.apply_remote_streams(
+                session, campaign, [flow1.to_raw(), flow2.to_raw()], created_via_wrapper=True
+            )
+            row = await session.get(Campaign, campaign.id)
+            if row is None:
+                raise errors.campaign_not_found(campaign.id)
+            row.geo = input.geo
+            session.add(
+                OperationLog(
+                    kind="create",
                     campaign_id=campaign.id,
-                    name="Flow 1",
-                    position=1,
-                    schema_="redirect",
-                    action_payload="https://google.com",
-                    filters=[KFilter(name="country", mode="accept", payload=input.geo)],
+                    ok=True,
+                    request_id=get_request_id(),
+                    created_at=clock.now(),
                 )
             )
-            step = "create_flow_2"
-            flow2 = await client.create_stream(
-                KStreamCreate(
-                    campaign_id=campaign.id,
-                    name="Flow 2",
-                    position=2,
-                    schema_="landings",
-                    offers=[KOfferBinding(offer_id=input.offer_id, share=100, state="active")],
-                )
-            )
-            step = "save_local"
-            async with db.write_tx() as session:
-                await sync.apply_remote_streams(
-                    session, campaign, [flow1.to_raw(), flow2.to_raw()], created_via_wrapper=True
-                )
-                row = await session.get(Campaign, campaign.id)
-                if row is None:
-                    raise errors.campaign_not_found(campaign.id)
-                row.geo = input.geo
-                session.add(
-                    OperationLog(
-                        kind="create",
-                        campaign_id=campaign.id,
-                        ok=True,
-                        request_id=get_request_id(),
-                        created_at=clock.now(),
-                    )
-                )
-                view = await views.campaign_view(session, campaign.id)
-        except Exception as error:
+            view = await views.campaign_view(session, campaign.id)
+    except (Exception, asyncio.CancelledError) as error:
+
+        async def rollback() -> bool:
             rolled_back = False
             try:
                 await client.delete_campaign(campaign.id)
                 rolled_back = True
-            except KeitaroError:
+            except Exception:
                 logger.exception("Не удалось откатить кампанию %s", campaign.id)
             metrics.inc_create("rolled_back" if rolled_back else "rollback_failed")
-            try:
-                async with db.write_tx() as session:
-                    if rolled_back:
+            if rolled_back:
+                try:
+                    async with db.write_tx() as session:
                         row = await session.get(Campaign, campaign.id)
                         if row is not None:
                             await session.delete(row)
+                except Exception:
+                    logger.exception("Не удалось очистить кампанию %s", campaign.id)
+            try:
+                async with db.write_tx() as session:
                     session.add(
                         OperationLog(
                             kind="rollback",
@@ -144,12 +157,27 @@ async def create_campaign(input: CreateCampaignIn) -> CampaignCreated:
                     )
             except Exception:
                 logger.exception("Не удалось записать откат кампании %s", campaign.id)
-            raise errors.keitaro_error(
-                context={
-                    "campaign_id": campaign.id,
-                    "step": step,
-                    "rolled_back": rolled_back,
-                }
+            return rolled_back
+
+        rolled_back = await asyncio.shield(rollback())
+        if isinstance(error, asyncio.CancelledError):
+            raise
+        context = {"campaign_id": campaign.id, "step": step, "rolled_back": rolled_back}
+        if isinstance(error, KeitaroError):
+            factories = {
+                "keitaro_unavailable": errors.keitaro_unavailable,
+                "keitaro_auth_failed": errors.keitaro_auth_failed,
+            }
+            raise factories.get(error.code, errors.keitaro_error)(
+                error.status, error.message, context
             ) from error
-        metrics.inc_create("ok")
-        return CampaignCreated(campaign=view, url=view.url or "")
+        if isinstance(error, errors.LockBusy):
+            raise errors.DomainError(
+                "keitaro_error", 502, "Кампания занята синхронизацией", context
+            ) from error
+        raise errors.keitaro_error(context=context) from error
+    finally:
+        if acquired:
+            campaign_locks.release(campaign.id)
+    metrics.inc_create("ok")
+    return CampaignCreated(campaign=view, url=view.url or "")
