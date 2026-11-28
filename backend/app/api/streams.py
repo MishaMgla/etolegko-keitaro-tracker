@@ -1,5 +1,6 @@
 """Редактор потоков: черновик, публикация и история."""
 
+from collections.abc import Awaitable
 from typing import Annotated
 
 from fastapi import Query
@@ -16,6 +17,17 @@ router = api_router(tags=["streams"])
 # Локальные действия не ходят в Keitaro; публикация и проверка — ходят.
 _LOCAL_ERRORS = error_responses(403, 404, 409, 422)
 _PUSH_ERRORS = error_responses(403, 404, 409, 422, 502)
+_NOT_AN_ATTEMPT = frozenset(
+    {
+        "push_settling",
+        "push_in_progress",
+        "nothing_to_recheck",
+        "stream_not_found",
+        "not_offer_stream",
+        "empty_push_not_confirmed",
+        "invalid_share_sum",
+    }
+)
 
 
 @router.post("/api/streams/{id}/offers", response_model=StreamMutationResult, responses=_LOCAL_ERRORS)
@@ -79,20 +91,7 @@ async def cancel_changes(stream_id: StreamId) -> StreamMutationResult:
 @router.post("/api/streams/{id}/push", response_model=StreamMutationResult, responses=_PUSH_ERRORS)
 async def push_stream(stream_id: StreamId, body: PushRequest | None = None) -> StreamMutationResult:
     """Опубликовать черновик в Keitaro."""
-    try:
-        result = await publisher.push(stream_id, body.confirm_empty if body else False)
-    except DomainError as error:
-        if error.code == "push_conflict":
-            metrics.inc_push("conflict")
-        elif error.code == "push_outcome_unknown":
-            metrics.inc_push("outcome_unknown")
-        elif error.code != "push_settling":
-            metrics.inc_push("failed")
-        raise
-    except Exception:
-        metrics.inc_push("failed")
-        raise
-    metrics.inc_push("recovered" if result.status == "recovered" else "ok")
+    result = await _counted(publisher.push(stream_id, body.confirm_empty if body else False))
     async with read_session() as session:
         return StreamMutationResult(
             stream=await views.stream_view(session, result.stream_id), notices=result.notices
@@ -102,20 +101,7 @@ async def push_stream(stream_id: StreamId, body: PushRequest | None = None) -> S
 @router.post("/api/streams/{id}/push/recheck", response_model=StreamMutationResult, responses=_PUSH_ERRORS)
 async def recheck_push(stream_id: StreamId) -> StreamMutationResult:
     """Проверить незавершённую публикацию."""
-    try:
-        result = await recovery.recheck(stream_id)
-    except DomainError as error:
-        if error.code == "push_conflict":
-            metrics.inc_push("conflict")
-        elif error.code == "push_outcome_unknown":
-            metrics.inc_push("outcome_unknown")
-        elif error.code != "push_settling":
-            metrics.inc_push("failed")
-        raise
-    except Exception:
-        metrics.inc_push("failed")
-        raise
-    metrics.inc_push("recovered" if result.status == "recovered" else "ok")
+    result = await _counted(recovery.recheck(stream_id))
     async with read_session() as session:
         return StreamMutationResult(
             stream=await views.stream_view(session, result.stream_id), notices=result.notices
@@ -130,6 +116,30 @@ async def list_stream_events(
 ) -> EventsPage:
     """История изменений потока, новые сначала."""
     return await editor.list_events(stream_id, cursor, limit)
+
+
+async def _counted(attempt: Awaitable[publisher.PushResult]) -> publisher.PushResult:
+    """Выполнить публикацию или проверку и учесть её исход в `editor_push_total`.
+
+    Отказы до самой попытки (занято, нечего проверять, ошибка входа) исходом публикации не считаются,
+    как и публикация без изменений.
+    """
+    try:
+        result = await attempt
+    except DomainError as error:
+        if error.code == "push_conflict":
+            metrics.inc_push("conflict")
+        elif error.code == "push_outcome_unknown":
+            metrics.inc_push("outcome_unknown")
+        elif error.code not in _NOT_AN_ATTEMPT:
+            metrics.inc_push("failed")
+        raise
+    except Exception:
+        metrics.inc_push("failed")
+        raise
+    if result.status != "noop":
+        metrics.inc_push("recovered" if result.status == "recovered" else "ok")
+    return result
 
 
 async def _mutation_result(result: editor.EditorResult) -> StreamMutationResult:

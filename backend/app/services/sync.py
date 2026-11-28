@@ -5,18 +5,19 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Literal, cast
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import clock, errors
 from app.api.schemas import CampaignList, CampaignListItem
 from app.config import get_settings
 from app.db import read_session, write_tx
+from app.errors import DomainError
 from app.keitaro.errors import KeitaroError, KeitaroNotFound
 from app.keitaro.provider import get_client
 from app.keitaro.schemas import KCampaign
 from app.locks import campaign_locks
-from app.models import Campaign, Stream, StreamEvent, StreamOffer
+from app.models import Campaign, Stream, StreamEvent, StreamOffer, StreamPush
 from app.observability import get_request_id
 from app.queries import (
     find_pending,
@@ -71,6 +72,7 @@ async def fetch(campaign_id: int) -> FetchResult:
                 raise errors.campaign_not_found(campaign_id) from None
             return await _mark_campaign_deleted(campaign_id)
         except KeitaroError as error:
+            await _mark_pending_unknown(campaign_id)
             raise _keitaro_failure(error, campaign_id) from error
         # Транзакция открывается после HTTP: черновик читается внутри неё, вместе со всеми правками.
         async with write_tx() as session:
@@ -81,14 +83,40 @@ async def fetch(campaign_id: int) -> FetchResult:
                 read_started_at=read_started_at,
             )
         for push_id in applied.resend_push_ids:
-            result = await recovery.resend(push_id)
-            try:
-                remote = await client.get_stream(result.stream_id)
-            except KeitaroError as error:
-                raise _keitaro_failure(error, campaign_id) from error
-            async with write_tx() as session:
-                applied.notices.extend(await _apply_stream(session, campaign_id, remote.to_raw()))
+            applied.notices.extend(await _resend(push_id))
         return FetchResult(notices=applied.notices)
+
+
+async def _resend(push_id: int) -> list[Notice]:
+    """Повторить снимок брошенной публикации после слияния.
+
+    Слияние уже сохранено, поэтому неудача повтора не отменяет Fetch и не мешает остальным потокам:
+    исход виден в карточке потока, здесь о нём только уведомление. Подтверждённый повтор сам делает
+    снимок базой — читать поток заново незачем.
+    """
+    campaign_locks.in_flight_pushes.add(push_id)
+    try:
+        await recovery.resend(push_id)
+    except DomainError as error:
+        text = f"Повторная публикация не подтверждена: {error.detail}"
+        return [Notice(level="warning", code="push_resend_failed", text=text)]
+    finally:
+        campaign_locks.in_flight_pushes.discard(push_id)
+    return []
+
+
+async def _mark_pending_unknown(campaign_id: int) -> None:
+    """Список потоков не прочитан: исход незавершённых публикаций кампании остаётся неизвестным.
+
+    Вызывается под блокировкой кампании, то есть выполняющихся публикаций среди них нет.
+    """
+    streams = select(Stream.id).where(Stream.campaign_id == campaign_id)
+    async with write_tx() as session:
+        await session.execute(
+            update(StreamPush)
+            .where(StreamPush.status == "pending", StreamPush.stream_id.in_(streams))
+            .values(outcome_unknown=True)
+        )
 
 
 async def apply_remote_streams(
@@ -295,6 +323,8 @@ async def _apply_stream(
         )
         if outcome == "settling":
             return [_push_checking(stream)]
+        # Поток прочитан и разобран позже, чем закрылась попытка: старая ошибка конфликта уже неактуальна.
+        stream.fetched_at = clock.now()
         if outcome == "resend":
             if resend_push_ids is None:
                 raise RuntimeError("Missing resend list")

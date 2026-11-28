@@ -101,7 +101,7 @@ async def _build_stream(
         share_sum_invalid=bool(active_shares) and active_share_sum != 100,
         active_share_sum=active_share_sum,
         push=await _push_state(session, stream.id, running),
-        last_push_error=await _last_push_error(session, stream.id),
+        last_push_error=await _last_push_error(session, stream),
         shares_changed=any(row.changed.share for row in rows),
         offers=rows,
     )
@@ -168,10 +168,20 @@ async def _push_state(session: AsyncSession, stream_id: int, running: Set[int]) 
     )
 
 
-async def _last_push_error(session: AsyncSession, stream_id: int) -> LastPushError | None:
-    """Ошибка последней неудачной публикации, после которой не было подтверждённой."""
-    push = await queries.latest_push_error(session, stream_id)
+async def _last_push_error(session: AsyncSession, stream: Stream) -> LastPushError | None:
+    """Ошибка последней неудачной публикации, после которой не было подтверждённой.
+
+    Конфликт снимается и синхронизацией потока: после неё «Поток изменён в Keitaro» уже неправда.
+    """
+    push = await queries.latest_push_error(session, stream.id)
     if push is None:
+        return None
+    if (
+        push.error_code == "push_conflict"
+        and push.finished_at is not None
+        and stream.fetched_at is not None
+        and stream.fetched_at > push.finished_at
+    ):
         return None
     code = push.error_code or _default_error_code(push)
     offer_id: int | None = (push.error_context or {}).get("offer_id")

@@ -14,7 +14,7 @@ from app.config import Settings, override_settings
 from app.db import read_session, write_tx
 from app.errors import DomainError
 from app.locks import campaign_locks
-from app.models import StreamPush
+from app.models import Stream, StreamPush
 from app.services import views
 from app.services.shares import ShareRow, recompute
 from tests.factories import (
@@ -435,6 +435,21 @@ async def test_last_error_stays_while_next_push_is_pending() -> None:
     assert view.push is not None
     assert view.last_push_error is not None
     assert view.last_push_error.code == "keitaro_unavailable"
+
+
+@pytest.mark.parametrize(("synced_after", "reported"), [(True, False), (False, True)])
+async def test_conflict_is_cleared_by_later_stream_sync(
+    clock: ManualClock, synced_after: bool, reported: bool
+) -> None:
+    async with write_tx() as s:
+        await make_stream_with_offers(s)
+    moment = clock.now
+    offset = timedelta(seconds=-1 if synced_after else 1)
+    await _add_push("conflict", error_code="push_conflict", finished_at=moment + offset)
+    async with write_tx() as s:
+        (await s.get_one(Stream, STREAM_ID)).fetched_at = moment
+
+    assert ((await _view()).last_push_error is not None) is reported
 
 
 async def test_other_stream_errors_are_not_reported() -> None:

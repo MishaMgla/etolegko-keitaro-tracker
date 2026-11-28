@@ -217,7 +217,7 @@ async def recheck(stream_id): lock → recover(find_pending(stream_id))
 
 - `confirm(push_id, *, session=None)` и `finish(push_id, status, code, *, session=None, …)`: без `session` — открывают свою `write_tx`; с `session` — работают **внутри переданной** транзакции (так их вызывает `resolve_from_list` из транзакции Fetch, не открывая вторую `write_tx` под блокировкой писателя SQLite). `finish` пишет статус, `error_code`, `error_context`, `finished_at`, `operation_log`.
 - `resolve_from_list(session, stream, raw, push, *, read_started_at) -> ResolveOutcome` где `ResolveOutcome = Literal["confirmed", "failed", "conflict", "settling", "resend"]`; при `resend` Fetch выполняет повтор PUT **после** закрытия своей транзакции через `recovery.resend(push_id)`.
-- `apply_remote_streams(...) -> ApplyResult(notices: list[Notice], resend_push_ids: list[int])`.
+- `apply_remote_streams(...) -> ApplyResult(notices: list[Notice], resend_push_ids: list[int])`. Повторы выполняются после транзакции под той же блокировкой; подтверждённый повтор сам делает снимок базой, повторного чтения потока нет. Неудача повтора не отменяет Fetch: остальные потоки обрабатываются дальше, пользователь получает notice `push_resend_failed`. Если список потоков прочитать не удалось, незавершённые публикации кампании получают `outcome_unknown`.
 - «Брошенная» публикация: `pending` в БД, id нет в `in_flight_pushes` → `StreamView.push.outcome_unknown = true`, UI: «Публикация прервана — Проверить ещё раз».
 - При открытии карточки восстановление **не** запускается автоматически (OBS-6: F5 без вызовов Keitaro): его запускают «Проверить ещё раз», следующий Push или Fetch.
 

@@ -14,7 +14,7 @@ RecoveryDecision = Literal["confirm", "resend", "settling", "conflict"]
 def check_raw(raw: RawStream) -> list[str]:
     """Проблемы сырого ответа: дубли, неверная форма строки, неизвестный `state`, не `landings`.
 
-    Коды: `duplicates`, `invalid_shape` (строка — не объект, `offer_id` — не int, `state` — не str,
+    Коды: `duplicates`, `invalid_shape` (строка — не объект, `offer_id` или `id` — не int, `state` — не str,
     `share` — не int 0..100), `invalid_state` (`state` не `active`/`disabled`, в том числе
     отсутствующий), `not_landings`; каждый — не больше раза, пустой список — проблем нет. Вызывать
     до `decide_*`: сравнение множеств дубли не замечает, а на неверной форме может упасть.
@@ -43,6 +43,8 @@ def _has_valid_shape(row: Mapping[str, Any]) -> bool:
     share = row.get("share")
     return (
         _is_int(row.get("offer_id"))
+        # Технический ID привязки обязателен: без него слияние считает ответ неверным (`merge.parse_remote`).
+        and _is_int(row.get("id"))
         and isinstance(row.get("state"), str)
         and type(share) is int
         and 0 <= share <= 100

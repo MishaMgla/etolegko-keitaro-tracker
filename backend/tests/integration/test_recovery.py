@@ -247,11 +247,11 @@ async def test_resolve_from_list_in_transaction(
         clock.advance(elapsed)
         offers = (
             [
-                {"offer_id": 18001, "state": "active", "share": 50},
-                {"offer_id": 18002, "state": "active", "share": 50},
+                {"id": 1, "offer_id": 18001, "state": "active", "share": 50},
+                {"id": 2, "offer_id": 18002, "state": "active", "share": 50},
             ]
             if applied
-            else [{"offer_id": 18001, "state": "active", "share": 100}]
+            else [{"id": 1, "offer_id": 18001, "state": "active", "share": 100}]
         )
         assert (
             await recovery.resolve_from_list(

@@ -90,16 +90,60 @@ async def test_fetch_resends_after_settle(keitaro_mock: KeitaroMock, clock: Manu
     keitaro_mock.put("/streams/5000").respond(
         200, json=stream_payload(offers=[(18001, "active", 50), (18002, "active", 50)])
     )
-    keitaro_mock.get("/streams/5000").respond(
-        200, json=stream_payload(offers=[(18001, "active", 50), (18002, "active", 50)])
-    )
-    await sync.fetch(1000)
+    result = await sync.fetch(1000)
     push, _, events = await state(push_id)
     assert (push.status, push.put_count) == ("confirmed", 2)
     assert [event.kind for event in events] == ["push"]
-    assert [request.method for request in keitaro_mock.requests] == ["GET", "PUT", "GET"]
+    assert result.notices == []
+    assert [request.method for request in keitaro_mock.requests] == ["GET", "PUT"]
+    async with db.read_session() as s:
+        rows = {row.offer_id: row for row in await load_bindings(s, 5000)}
+    assert {key: (row.status, row.share, row.base_share) for key, row in rows.items()} == {
+        18001: ("active", 50, 50),
+        18002: ("active", 50, 50),
+    }
     sent = json.loads(keitaro_mock.requests[1].content)
     assert sent["offers"] == push.snapshot["offers"]
+
+
+async def test_failed_resend_keeps_fetch_and_continues_with_other_streams(
+    keitaro_mock: KeitaroMock, clock: ManualClock
+) -> None:
+    first = await seed(clock)
+    async with db.write_tx() as s:
+        await factories.make_stream(s, id=5001)
+        await factories.make_binding(s, 5001, 18001, share=50, base_share=100)
+        await factories.make_binding(s, 5001, 18002, share=50, base_status="none")
+        second = (await factories.make_pending_push(s, 5001, ambiguous_at=clock.now, put_count=1)).id
+    clock.advance(31)
+    base = [(18001, "active", 100)]
+    mock_list_streams(
+        keitaro_mock, 1000, [stream_payload(offers=base), stream_payload(5001, 1000, offers=base)]
+    )
+    refused = keitaro_mock.put("/streams/5000").respond(500, json={"error": "boom"})
+    other = keitaro_mock.put("/streams/5001").respond(500, json={"error": "boom"})
+
+    result = await sync.fetch(1000)
+
+    assert [notice.code for notice in result.notices] == ["push_resend_failed", "push_resend_failed"]
+    assert (refused.call_count, other.call_count) == (1, 1)
+    async with db.read_session() as s:
+        for push_id in (first, second):
+            assert (await s.get_one(StreamPush, push_id)).status == "pending"
+
+
+async def test_failed_list_marks_pending_outcome_unknown(
+    keitaro_mock: KeitaroMock, clock: ManualClock
+) -> None:
+    push_id = await seed(clock)
+    keitaro_mock.get("/campaigns/1000/streams").respond(500, json={"error": "boom"})
+
+    with pytest.raises(DomainError) as caught:
+        await sync.fetch(1000)
+
+    assert caught.value.http_status == 502
+    push, _, events = await state(push_id)
+    assert (push.status, push.outcome_unknown, events) == ("pending", True, [])
 
 
 async def test_settling_then_conflict(keitaro_mock: KeitaroMock, clock: ManualClock) -> None:

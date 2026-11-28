@@ -377,7 +377,7 @@ SIGNATURES: list[tuple[str, str, str, bool]] = [
     (
         "app.services.sync",
         "apply_remote_streams",
-        "session campaign raw_streams created_via_wrapper",
+        "session campaign raw_streams created_via_wrapper read_started_at",
         True,
     ),
     ("app.services.sync", "open_campaign", "campaign_id", True),
@@ -505,7 +505,8 @@ EXACT_SIGNATURES: dict[str, str] = {
     "sync.fetch": "(campaign_id: int) -> app.services.sync.FetchResult",
     "sync.apply_remote_streams": (
         f"(session: {_SESSION}, campaign: app.keitaro.schemas.KCampaign | app.models.Campaign, "
-        "raw_streams: list[app.services.merge.RawStream], *, created_via_wrapper: bool = False) "
+        "raw_streams: list[app.services.merge.RawStream], *, created_via_wrapper: bool = False, "
+        "read_started_at: datetime.datetime | None = None) "
         "-> app.services.sync.ApplyResult"
     ),
     "sync.open_campaign": "(campaign_id: int) -> None",
