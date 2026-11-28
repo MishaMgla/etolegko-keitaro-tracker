@@ -5,10 +5,11 @@ import pytest
 from sqlalchemy import text
 
 from app import db as database
-from app.api.schemas import LastKeitaroCall, ReadyResponse
+from app.api.schemas import LastKeitaroCall, ReadyResponse, SystemStatus
 from app.config import Settings
 from app.queries import set_meta
 from app.services import system
+from tests.conftest import TEST_API_KEY
 from tests.helpers import ManualClock
 from tests.keitaro_mock import KeitaroMock
 
@@ -137,10 +138,54 @@ async def test_ready_503_when_migration_scripts_unreadable(
     assert response.json() == {"db": "ok", "migrations": "unknown", "last_keitaro_call": None}
 
 
+# --- /api/system/status ---
+
+
+async def test_system_status(client: httpx.AsyncClient, settings: Settings, clock: ManualClock) -> None:
+    call = _last_call(clock)
+    await _store_last_call(call.model_dump_json())
+    await system.record_error("backend", "error", "boom")
+    await system.record_error("frontend", "error", "boom")
+    await system.record_error("frontend", "error", "boom")
+
+    response = await client.get("/api/system/status")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == set(SystemStatus.model_fields)
+    result = SystemStatus.model_validate(body)
+    assert result.version
+    assert result.profile == "fake"
+    assert result.keitaro_base_url == settings.keitaro_base_url
+    assert result.db == "ok"
+    assert result.migration_revision == "0001_initial"
+    assert result.last_keitaro_call == call
+    assert body["errors_24h"] == {"backend": 1, "frontend": 2}
+    assert TEST_API_KEY not in response.text
+
+
+async def test_system_status_shows_outdated_revision(client: httpx.AsyncClient) -> None:
+    await _execute("UPDATE alembic_version SET version_num = '0000_old'")
+
+    response = await client.get("/api/system/status")
+
+    assert response.status_code == 200
+    assert response.json()["migration_revision"] == "0000_old"
+
+
+async def test_system_status_with_unavailable_database(client: httpx.AsyncClient) -> None:
+    await database.dispose_db()
+
+    response = await client.get("/api/system/status")
+
+    assert response.status_code == 200
+    assert response.json()["db"] == "unavailable"
+
+
 # --- OBS-6 ---
 
 
-@pytest.mark.parametrize("path", ["/health", "/health/ready"])
+@pytest.mark.parametrize("path", ["/health", "/health/ready", "/api/system/status"])
 async def test_no_keitaro_calls(client: httpx.AsyncClient, keitaro_mock: KeitaroMock, path: str) -> None:
     response = await client.get(path)
 

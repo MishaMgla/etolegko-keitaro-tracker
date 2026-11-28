@@ -3,26 +3,30 @@
 import contextlib
 import hashlib
 import json
+import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from functools import cache
 from pathlib import Path
 from typing import Any, Literal
 
 from alembic.script import ScriptDirectory
 from fastapi import FastAPI
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import clock, db
 from app.api.schemas import (
     DatabaseStatus,
+    ErrorCounts,
     ErrorSource,
     ErrorsPage,
     LastKeitaroCall,
     ReadyResponse,
     SystemStatus,
 )
+from app.config import get_settings
 from app.logging import get_logger, sanitize
 from app.models import ErrorEvent
 from app.queries import get_meta
@@ -31,6 +35,7 @@ from app.queries import get_meta
 MAX_TEXT_BYTES = 4 * 1024
 # Каталог бэкенда (в образе — /app): рядом с пакетом `app` лежат миграции.
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
+_ERROR_COUNTS_WINDOW = timedelta(hours=24)
 
 MigrationsStatus = Literal["head", "outdated", "unknown"]
 
@@ -203,8 +208,49 @@ async def readiness() -> ReadyResponse:
     )
 
 
+# --- Сводка ---
+
+
+@cache
+def _app_version() -> str:
+    """Версия из `pyproject.toml`: проект не устанавливается пакетом, метаданных дистрибутива нет."""
+    try:
+        with (_BACKEND_DIR / "pyproject.toml").open("rb") as file:
+            return str(tomllib.load(file)["project"]["version"])
+    except Exception:
+        _logger.warning("app_version_unreadable", exc_info=True)
+        return "unknown"
+
+
+async def _error_counts(since: datetime) -> ErrorCounts:
+    """Число записей журнала не старше `since` по источникам; если прочитать нельзя — нули."""
+    statement = (
+        select(ErrorEvent.source, func.count())
+        .where(ErrorEvent.created_at >= since)
+        .group_by(ErrorEvent.source)
+    )
+    try:
+        async with db.read_session() as session:
+            counts = {source: number for source, number in await session.execute(statement)}
+    except Exception:
+        _logger.error("error_counts_unavailable", exc_info=True)
+        counts = {}
+    return ErrorCounts(backend=counts.get("backend", 0), frontend=counts.get("frontend", 0))
+
+
 async def status() -> SystemStatus:
-    raise NotImplementedError
+    """Сводка для страницы «Система». Отвечает и при недоступной БД. Keitaro не вызывается."""
+    settings = get_settings()
+    state = await _database_state()
+    return SystemStatus(
+        version=_app_version(),
+        profile=settings.keitaro_profile,
+        keitaro_base_url=sanitize(settings.keitaro_base_url),
+        db=state.status,
+        migration_revision=", ".join(sorted(state.revisions or ())) or None,
+        last_keitaro_call=state.last_keitaro_call,
+        errors_24h=await _error_counts(clock.now() - _ERROR_COUNTS_WINDOW),
+    )
 
 
 async def list_errors(

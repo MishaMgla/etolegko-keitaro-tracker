@@ -6,15 +6,15 @@ from fastapi import Query
 
 from app.api.deps import api_router, error_responses, stub
 from app.api.schemas import ErrorSource, ErrorsPage, SystemStatus
+from app.services import system
 
 router = api_router(tags=["system"])
 
 
 @router.get("/api/system/status", response_model=SystemStatus)
-@stub
 async def system_status() -> SystemStatus:
     """Версия, профиль, состояние БД и счётчики ошибок."""
-    raise NotImplementedError
+    return await system.status()
 
 
 @router.get("/api/system/errors", response_model=ErrorsPage, responses=error_responses(422))

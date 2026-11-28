@@ -1,7 +1,9 @@
 """Журнал ошибок `error_events` и сводка состояния (`app.services.system`)."""
 
+import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -10,11 +12,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
 from app import db as database
-from app.config import Settings
+from app.api.schemas import ErrorCounts, SystemStatus
+from app.config import Settings, override_settings
 from app.logging import configure_logging
 from app.models import ErrorEvent
 from app.services import system
-from tests.conftest import TEST_API_KEY
+from tests.conftest import BACKEND_DIR, MIGRATION, TEST_API_KEY
 from tests.helpers import ManualClock, capture_logs
 
 REQUEST_ID = "3f2a9c1e-0000-4000-8000-000000000001"
@@ -226,3 +229,71 @@ async def test_record_error_never_raises(failure: str, db: Path, monkeypatch: py
     assert event["error_request_id"] == REQUEST_ID
     assert "Traceback" in event["exception"]
     assert TEST_API_KEY not in repr(event)
+
+
+# --- status ---
+
+HOUR = 3600
+DAY = 24 * HOUR
+
+
+@pytest.mark.usefixtures("db")
+async def test_errors_24h_is_exact_with_1200_rows(clock: ManualClock) -> None:
+    start = clock.now
+    # (возраст на момент запроса в секундах, источник, число записей)
+    batches: list[tuple[int, Any, int]] = [
+        (3 * DAY, "backend", 150),
+        (DAY + 1, "frontend", 150),
+        (DAY, "backend", 1),
+        (23 * HOUR, "backend", 520),
+        (HOUR, "frontend", 378),
+        (0, "frontend", 1),
+    ]
+    assert sum(number for _, _, number in batches) == 1200
+    for age, source, number in batches:
+        clock.set(start - timedelta(seconds=age))
+        for _ in range(number):
+            # `count` клиента на число записей не влияет.
+            await system.record_error(source, "error", "boom", count=7)
+    clock.set(start)
+
+    result = await system.status()
+
+    assert result.errors_24h == ErrorCounts(backend=521, frontend=379)
+
+
+@pytest.mark.usefixtures("db")
+async def test_status(settings: Settings) -> None:
+    result = await system.status()
+
+    project = tomllib.loads((BACKEND_DIR / "pyproject.toml").read_text())["project"]
+    assert result == SystemStatus(
+        version=project["version"],
+        profile="fake",
+        keitaro_base_url=settings.keitaro_base_url,
+        db="ok",
+        migration_revision=MIGRATION,
+        last_keitaro_call=None,
+        errors_24h=ErrorCounts(backend=0, frontend=0),
+    )
+
+
+@pytest.mark.usefixtures("db")
+async def test_status_hides_secret_in_base_url(settings: Settings) -> None:
+    changed = settings.model_copy(update={"keitaro_base_url": f"http://keitaro.test/{TEST_API_KEY}"})
+
+    with override_settings(changed):
+        result = await system.status()
+
+    assert result.keitaro_base_url == "http://keitaro.test/***"
+
+
+async def test_status_with_unavailable_database(db: Path) -> None:
+    await database.dispose_db()
+
+    result = await system.status()
+
+    assert result.db == "unavailable"
+    assert result.migration_revision is None
+    assert result.last_keitaro_call is None
+    assert result.errors_24h == ErrorCounts(backend=0, frontend=0)
