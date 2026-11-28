@@ -4,10 +4,12 @@ from typing import Annotated
 
 from fastapi import Query
 
-from app.api.deps import OfferId, StreamId, api_router, error_responses, stub
+from app import metrics
+from app.api.deps import OfferId, StreamId, api_router, error_responses
 from app.api.schemas import EventsPage, PushRequest, StreamMutationResult, StreamOfferRequest
 from app.db import read_session
-from app.services import editor, views
+from app.errors import DomainError
+from app.services import editor, publisher, recovery, views
 
 router = api_router(tags=["streams"])
 
@@ -75,17 +77,49 @@ async def cancel_changes(stream_id: StreamId) -> StreamMutationResult:
 
 
 @router.post("/api/streams/{id}/push", response_model=StreamMutationResult, responses=_PUSH_ERRORS)
-@stub
 async def push_stream(stream_id: StreamId, body: PushRequest | None = None) -> StreamMutationResult:
     """Опубликовать черновик в Keitaro."""
-    raise NotImplementedError
+    try:
+        result = await publisher.push(stream_id, body.confirm_empty if body else False)
+    except DomainError as error:
+        if error.code == "push_conflict":
+            metrics.inc_push("conflict")
+        elif error.code == "push_outcome_unknown":
+            metrics.inc_push("outcome_unknown")
+        elif error.code != "push_settling":
+            metrics.inc_push("failed")
+        raise
+    except Exception:
+        metrics.inc_push("failed")
+        raise
+    metrics.inc_push("recovered" if result.status == "recovered" else "ok")
+    async with read_session() as session:
+        return StreamMutationResult(
+            stream=await views.stream_view(session, result.stream_id), notices=result.notices
+        )
 
 
 @router.post("/api/streams/{id}/push/recheck", response_model=StreamMutationResult, responses=_PUSH_ERRORS)
-@stub
 async def recheck_push(stream_id: StreamId) -> StreamMutationResult:
     """Проверить незавершённую публикацию."""
-    raise NotImplementedError
+    try:
+        result = await recovery.recheck(stream_id)
+    except DomainError as error:
+        if error.code == "push_conflict":
+            metrics.inc_push("conflict")
+        elif error.code == "push_outcome_unknown":
+            metrics.inc_push("outcome_unknown")
+        elif error.code != "push_settling":
+            metrics.inc_push("failed")
+        raise
+    except Exception:
+        metrics.inc_push("failed")
+        raise
+    metrics.inc_push("recovered" if result.status == "recovered" else "ok")
+    async with read_session() as session:
+        return StreamMutationResult(
+            stream=await views.stream_view(session, result.stream_id), notices=result.notices
+        )
 
 
 @router.get("/api/streams/{id}/events", response_model=EventsPage, responses=error_responses(404, 422))

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | review |
 | Волна | 4 |
 | Сложность | M |
 | Требования PRD | ED-9, ED-10, ED-14, ED-15, ED-16, OBS-8 (push) |
@@ -33,8 +33,8 @@ backend/tests/api/test_push_api.py
 
 ## План
 
-- [ ] 1. `push` → `publisher.push(stream_id, confirm_empty)` → `StreamMutationResult`; `recheck` → `recovery.recheck`.
-- [ ] 2. Метрики: `inc_push` для `ok`, `conflict`, `failed`, `recovered` (подтверждено через восстановление), `outcome_unknown`.
+- [x] 1. `push` → `publisher.push(stream_id, confirm_empty)` → `StreamMutationResult`; `recheck` → `recovery.recheck`.
+- [x] 2. Метрики: `inc_push` для `ok`, `conflict`, `failed`, `recovered` (подтверждено через восстановление), `outcome_unknown`.
 - [ ] 3. Тесты, `verify`.
 
 ## Тесты
@@ -63,7 +63,7 @@ backend/tests/api/test_push_api.py
 
 - [ ] Все тесты из «Тесты» существуют и проходят.
 - [ ] `verify` проходит целиком.
-- [ ] Изменены только файлы из «Владеет».
+- [x] Изменены только файлы из «Владеет».
 - [ ] Коды ошибок совпадают с `03-backend-api.md`.
 
 ## Блокеры
@@ -72,4 +72,8 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+итерация 1: подключены push и recheck, добавлен тест восстановления; дальше метрики и остальные тесты, pytest завис в песочнице.
+
+итерация 2: добавлены метрики исходов push и recheck и проверки метрик; pytest завис и завершён по timeout; дальше остальные API-тесты и verify.
+
+итерация 3: добавлены API-тесты публикации, проверены ruff и mypy; pytest завис в песочнице, дальше verify у раннера.
