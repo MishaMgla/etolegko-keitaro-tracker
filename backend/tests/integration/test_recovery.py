@@ -36,7 +36,7 @@ async def test_timeout_waits_before_resending_snapshot(keitaro_mock: KeitaroMock
 
     from sqlalchemy import select
 
-    from app.models import StreamEvent, StreamPush
+    from app.models import StreamEvent, StreamOffer, StreamPush
     from app.services import recovery
 
     async with db.write_tx() as s:
@@ -53,6 +53,11 @@ async def test_timeout_waits_before_resending_snapshot(keitaro_mock: KeitaroMock
     with pytest.raises(DomainError) as caught:
         await recovery.recheck(5000)
     assert caught.value.code == "push_settling"
+    assert caught.value.context == {"retry_after_seconds": 30}
+    # Проверить источник повтора даже при повреждении черновика вне обычного API.
+    async with db.write_tx() as s:
+        binding = (await s.scalars(select(StreamOffer).where(StreamOffer.offer_id == 18002))).one()
+        binding.share = 25
     clock.advance(31)
     route.mock(side_effect=None, return_value=httpx.Response(200, json=stream_payload(offers=target)))
     assert (await recovery.recheck(5000)).status == "recovered"
