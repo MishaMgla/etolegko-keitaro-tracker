@@ -40,6 +40,8 @@ export function useRefreshOffers() {
     mutationFn: () => request<OffersRefreshResponse>('POST', '/api/offers/refresh'),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.allOffers() });
+      // `in_catalog` и названия офферов в открытых карточках считаются из того же кэша каталога.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.allCampaignViews() });
     },
     // При ошибке в статусе появляется `last_error`.
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.offersStatus() }),

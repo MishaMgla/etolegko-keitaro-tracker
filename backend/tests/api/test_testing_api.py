@@ -42,7 +42,7 @@ async def test_reset_recreates_database_and_clears_memory(client: httpx.AsyncCli
     async with db.read_session() as session:
         for model in (Campaign, ErrorEvent, StreamPush):
             assert await session.scalar(select(func.count()).select_from(model)) == 0
-        assert await session.scalar(select(func.count()).select_from(Offer)) > 0
+        assert (await session.scalar(select(func.count()).select_from(Offer)) or 0) > 0
         synced_at = await get_meta(session, "offers_synced_at")
         assert synced_at is not None
         assert (datetime.now().astimezone() - datetime.fromisoformat(synced_at)).total_seconds() < 60

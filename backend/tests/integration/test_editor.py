@@ -231,6 +231,20 @@ async def test_remove_unpublished_offer_restores_uneven_base() -> None:
     assert await load_flag() is False
 
 
+async def test_revert_to_base_drops_recompute_notices() -> None:
+    await prepare(
+        {"offer_id": A, "share": 25, "pinned": True, "base_pinned": True},
+        {"offer_id": B, "share": 25, "pinned": True, "base_pinned": True},
+    )
+    before = await read_rows()
+    await editor.add_offer(STREAM_ID, C)
+
+    result = await editor.remove_offer(STREAM_ID, C)
+
+    assert result.notices == []
+    assert await read_rows() == before
+
+
 async def test_remove_last_active_offer_leaves_archive() -> None:
     await prepare(*white(100))
 

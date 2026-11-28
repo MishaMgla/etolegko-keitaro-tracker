@@ -111,6 +111,36 @@ describe('кампании', () => {
     expect(callsTo('GET', '/api/campaigns/1')).toBe(1);
   });
 
+  it('useFetchCampaign не затирает карточку, обновлённую во время Fetch', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.post('/api/campaigns/1/fetch', async () => {
+        await gate;
+        const campaign = makeCampaignView({ name: 'Старый ответ Fetch' });
+        return HttpResponse.json(makeFetchResponse({ campaign }));
+      }),
+    );
+    const { result, queryClient } = renderApiHook(() => ({
+      card: useCampaign(1),
+      fetch: useFetchCampaign(1),
+    }));
+    await waitFor(() => expect(result.current.card.isSuccess).toBe(true));
+    const pending = result.current.fetch.mutateAsync();
+    await waitFor(() => expect(callsTo('POST', '/api/campaigns/1/fetch')).toBe(1));
+    queryClient.setQueryData(queryKeys.campaign(1), makeCampaignView({ name: 'Свежий черновик' }));
+    const current = makeCampaignView({ name: 'Из БД' });
+    server.use(http.get('/api/campaigns/1', () => HttpResponse.json(current)));
+
+    release();
+    await pending;
+
+    await waitFor(() => expect(result.current.card.data).toEqual(current));
+    expect(callsTo('GET', '/api/campaigns/1')).toBe(2);
+  });
+
   it('useFetchCampaign после ошибки перечитывает карточку', async () => {
     failWith('POST', '/api/campaigns/:id/fetch', 409, 'sync_in_progress');
     const { result } = renderApiHook(() => ({ card: useCampaign(1), fetch: useFetchCampaign(1) }));
@@ -177,6 +207,15 @@ describe('каталог', () => {
     expect(callsTo('POST', '/api/offers/refresh')).toBe(1);
     await waitFor(() => expect(callsTo('GET', '/api/offers')).toBe(2));
     await waitFor(() => expect(callsTo('GET', '/api/offers/status')).toBe(2));
+  });
+
+  it('useRefreshOffers перечитывает открытую карточку кампании', async () => {
+    const { result } = renderApiHook(() => ({ card: useCampaign(1), refresh: useRefreshOffers() }));
+    await waitFor(() => expect(result.current.card.isSuccess).toBe(true));
+
+    await result.current.refresh.mutateAsync();
+
+    await waitFor(() => expect(callsTo('GET', '/api/campaigns/1')).toBe(2));
   });
 
   it('useRefreshOffers после ошибки перечитывает только статус', async () => {

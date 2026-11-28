@@ -51,15 +51,23 @@ export function useCampaign(id: number) {
   });
 }
 
-/** `POST /api/campaigns/{id}/fetch` — «Получить потоки». */
+/**
+ * `POST /api/campaigns/{id}/fetch` — «Получить потоки». Пока Fetch идёт, черновик можно править: если
+ * карточка за это время обновилась, ответ Fetch считается устаревшим и она перечитывается из нашей БД.
+ */
 export function useFetchCampaign(id: number) {
   const queryClient = useQueryClient();
   const queryKey = queryKeys.campaign(id);
   return useMutation({
     mutationFn: () => request<FetchResponse>('POST', `/api/campaigns/${id}/fetch`),
-    onSuccess: async ({ campaign, notices }) => {
+    onMutate: () => ({ version: queryClient.getQueryState(queryKey)?.dataUpdateCount }),
+    onSuccess: async ({ campaign, notices }, _variables, started) => {
       await queryClient.cancelQueries({ queryKey, exact: true });
-      queryClient.setQueryData(queryKey, campaign);
+      if (queryClient.getQueryState(queryKey)?.dataUpdateCount === started?.version) {
+        queryClient.setQueryData(queryKey, campaign);
+      } else {
+        void queryClient.invalidateQueries({ queryKey, exact: true });
+      }
       // Fetch мог изменить любой поток: истории, подсказки офферов и список кампаний устарели.
       for (const stream of campaign.streams) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.events(stream.id) });

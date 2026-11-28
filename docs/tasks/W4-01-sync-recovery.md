@@ -34,7 +34,7 @@ backend/tests/integration/test_sync_recovery.py
 
 ## План
 
-- [ ] 1. В `apply_remote_streams`: для потока с `pending` — если settle не истёк → пропуск + notice; иначе `recovery.resolve_from_list(...)`; поток исчез → `finish(failed, stream_deleted, session=…)`; стал не `landings` → `finish(conflict, session=…)` + `readonly_reason=invalid_remote_state` (как в `recover`).
+- [ ] 1. `fetch` запоминает `read_started_at = clock.now()` **до** `list_streams` и передаёт его в `apply_remote_streams`. Для потока с `pending` — `recovery.resolve_from_list(..., read_started_at=…)`; исход `settling` → поток не сливается + notice; поток исчез → `finish(failed, stream_deleted, session=…)`; стал не `landings` → `finish(conflict, session=…)` + `readonly_reason=invalid_remote_state` (как в `recover`). Правила «до дедлайна» уже внутри `resolve_from_list` — не дублировать.
 - [ ] 2. `apply_remote_streams` возвращает `ApplyResult.resend_push_ids`; в `fetch` после закрытия транзакции — `recovery.resend(push_id)` для каждого (под той же блокировкой) и при успехе — повторное слияние этого потока.
 - [ ] 3. Тесты, `verify`.
 
@@ -44,7 +44,7 @@ backend/tests/integration/test_sync_recovery.py
 - брошенная `pending`, K == снимок → Fetch → `confirmed`, одно событие `push`, затем поток слит и белый;
 - брошенная, K == база, settle истёк → Fetch → ровно один повтор PUT того же снимка → `confirmed`;
 - брошенная, settle не истёк → поток не слит, notice `push_checking`, остальные потоки слиты;
-- брошенная, K ≠ база и ≠ снимок → `conflict`, затем поток слит по обычным правилам;
+- брошенная, K ≠ база и ≠ снимок: до settle → `pending`, поток не слит; после settle → `conflict`, затем поток слит по обычным правилам;
 - поток исчез из ответа при брошенной `pending` → `failed` `stream_deleted`, поток `deleted_in_keitaro`, событий `push` 0;
 - Fetch во время выполняющегося Push (ответ PUT задержан барьером) → 409 `sync_in_progress`, `pending` не тронута;
 - после разрешения повторный Fetch — ни одного нового события.

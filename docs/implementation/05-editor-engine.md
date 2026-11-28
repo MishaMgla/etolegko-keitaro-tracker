@@ -130,8 +130,9 @@ async def fetch(campaign_id):
                 проверка сырого ответа: дубли offer_id, неизвестный state → has_duplicates/проблемный
                 pending = find_pending(stream)                   # брошенная публикация (lock наш → не выполняется)
                 if pending:
-                    if within_settle(pending): notice «Публикация проверяется»; continue   # поток не сливаем
-                    resolve_from(raw, pending)                   # правила recover; повтор того же снимка — отдельным PUT после транзакции
+                    outcome = resolve_from_list(s, stream, raw, pending, read_started_at=…)   # время до list_streams
+                    if outcome == "settling": notice «Публикация проверяется»; continue   # поток не сливаем
+                    # "resend": повтор того же снимка — отдельным PUT после транзакции
             for pending у потоков, которых нет в ответе или ставших не landings:
                 поток пропал → finish(pending, "failed", "stream_deleted", session=s), deleted_in_keitaro;
                 стал не landings → finish(pending, "conflict", session=s, flag_stream=["not_landings"]) → readonly_reason=invalid_remote_state;
@@ -194,15 +195,19 @@ async def confirm(push):                                        # T2 — одн�
 
 async def recover(push):                                        # под уже взятым lock
     if push.ambiguous_at is None: mark(push, ambiguous_at=now)  # брошенная публикация считается неоднозначной
+    read_started_at = now
     try: raw = await client.get_stream(stream_id)
     except KeitaroNotFound: return finish(push, "failed", "stream_deleted", mark_stream_deleted=True)
     except KeitaroError: mark(push, outcome_unknown=True); raise 409 push_outcome_unknown
     if problems := check_raw(raw):                              # дубли / неизвестный state / schema ≠ landings
         return finish(push, "conflict", flag_stream=problems) + 409 stream_readonly
+    if read_started_at < push.ambiguous_at + PUSH_SETTLE_SECONDS:        # отправленный PUT ещё может примениться
+        if as_set(raw.offers) == as_set(push.snapshot.offers) and push.put_count <= 1: return await confirm(push)
+        raise 409 push_settling(retry_after)
     if as_set(raw.offers) == as_set(push.snapshot.offers): return await confirm(push)
     if as_set(raw.offers) == as_set(base):
-        if now < push.ambiguous_at + PUSH_SETTLE_SECONDS: raise 409 push_settling(retry_after)
-        put_count += 1; await client.replace_stream_offers(stream_id, push.snapshot.offers)   # тот же снимок
+        put_count += 1; ambiguous_at = now                                 # одной write_tx, до PUT
+        await client.replace_stream_offers(stream_id, push.snapshot.offers)   # тот же снимок
         (ошибки этого PUT обрабатываются так же: неоднозначная → ambiguous_at = now, снова settle)
         return await confirm(push)
     return finish(push, "conflict") + 409
@@ -211,7 +216,7 @@ async def recheck(stream_id): lock → recover(find_pending(stream_id))
 ```
 
 - `confirm(push_id, *, session=None)` и `finish(push_id, status, code, *, session=None, …)`: без `session` — открывают свою `write_tx`; с `session` — работают **внутри переданной** транзакции (так их вызывает `resolve_from_list` из транзакции Fetch, не открывая вторую `write_tx` под блокировкой писателя SQLite). `finish` пишет статус, `error_code`, `error_context`, `finished_at`, `operation_log`.
-- `resolve_from_list(session, stream, raw, push) -> ResolveOutcome` где `ResolveOutcome = Literal["confirmed", "failed", "conflict", "settling", "resend"]`; при `resend` Fetch выполняет повтор PUT **после** закрытия своей транзакции через `recovery.resend(push_id)`.
+- `resolve_from_list(session, stream, raw, push, *, read_started_at) -> ResolveOutcome` где `ResolveOutcome = Literal["confirmed", "failed", "conflict", "settling", "resend"]`; при `resend` Fetch выполняет повтор PUT **после** закрытия своей транзакции через `recovery.resend(push_id)`.
 - `apply_remote_streams(...) -> ApplyResult(notices: list[Notice], resend_push_ids: list[int])`.
 - «Брошенная» публикация: `pending` в БД, id нет в `in_flight_pushes` → `StreamView.push.outcome_unknown = true`, UI: «Публикация прервана — Проверить ещё раз».
 - При открытии карточки восстановление **не** запускается автоматически (OBS-6: F5 без вызовов Keitaro): его запускают «Проверить ещё раз», следующий Push или Fetch.

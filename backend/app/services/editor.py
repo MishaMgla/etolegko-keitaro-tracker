@@ -201,6 +201,9 @@ async def _act(
         if not stream.normalize_pending and all(
             row.status == row.base_status and row.pinned == row.base_pinned for row in current
         ):
+            if any(row.share != row.base_share for row in current):
+                # Пересчёт отменён возвратом к базе: уведомления о нём описывают не тот результат.
+                notices = []
             for row in current:
                 row.share = row.base_share
         after = _shares_by_offer(current)

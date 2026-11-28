@@ -3,16 +3,18 @@
 import asyncio
 from pathlib import Path
 
-from alembic import command
 from alembic.config import Config
 from fastapi import Request, Response
 
+from alembic import command
 from app import db
 from app.api.deps import api_router, error_responses
 from app.locks import campaign_locks
 from app.services import background, catalog, system
 
 router = api_router(tags=["testing"])
+
+_ALEMBIC_INI = Path(__file__).resolve().parents[2] / "alembic.ini"
 
 
 @router.post("/api/__test__/reset", status_code=204, response_class=Response, responses=error_responses(403))
@@ -24,7 +26,7 @@ async def reset_state(request: Request) -> None:
     for suffix in ("", "-wal", "-shm"):
         settings.db_path.with_name(settings.db_path.name + suffix).unlink(missing_ok=True)
     await db.init_db(settings)
-    config = Config(Path(__file__).resolve().parents[2] / "alembic.ini")
+    config = Config(_ALEMBIC_INI)
     await asyncio.to_thread(command.upgrade, config, "head")
     await db.check_meta(settings)
     catalog.clear_cache()
