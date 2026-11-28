@@ -43,6 +43,12 @@ backend/tests/integration/test_recovery_crash.py
 - [x] 2. `recheck`: блокировка кампании → `find_pending` (нет → 409 `nothing_to_recheck`) → `recover`.
 - [x] 3. `resolve_from_list`: то же решение без GET, без PUT внутри транзакции.
 - [ ] 4. Тесты, `verify`.
+- [ ] 90. **Доработка по ревью оркестратора (Codex sol).** Это уточняет правила восстановления и имеет приоритет над псевдокодом в `docs/implementation/05-editor-engine.md` (документы обновит оркестратор):
+  - **время начала чтения**: `recover` берёт `read_started_at = clock.now()` **до** `get_stream`; `resolve_from_list(session, stream, raw, push, *, read_started_at: datetime)` получает его обязательным аргументом;
+  - **до дедлайна** (`read_started_at < ambiguous_at + push_settle_seconds`) при корректном сыром ответе разрешён только `confirm`, и только если `put_count <= 1` и K == снимок; всё остальное (K == база, чужое состояние, K == снимок при `put_count > 1`) → `settling` без записи статуса и без PUT. С дедлайна — обычный `decide_recovery` с `now=read_started_at`. Проблемы сырого ответа и 404 — как раньше, сразу;
+  - **отметка повтора**: `resend` до PUT в одной `write_tx` (только `status='pending'`) делает `put_count += 1` и `ambiguous_at = clock.now()`, чтобы после падения процесса посреди повтора ожидание считалось от последней отправки;
+  - `recheck` добавляет `push.id` в `campaign_locks.in_flight_pushes` на время восстановления (снимает в `finally`);
+  - тесты: GET начат до дедлайна, а ответ получен после (часы сдвигаются, пока ответ задержан) → `settling`, PUT нет; перезапуск после начала повтора (старый `ambiguous_at` заменён) → `settling`, PUT нет; чужое состояние до дедлайна → `pending` и `settling`, после дедлайна → `conflict`; `put_count=2` и K == снимок до дедлайна → `settling`, после → `confirmed` без PUT; в тестах исходов `stream_deleted`/`stream_readonly`/`push_conflict` проверяются HTTP-статус и `context`; прежние тесты приведены к новым правилам.
 
 ## Тесты
 
