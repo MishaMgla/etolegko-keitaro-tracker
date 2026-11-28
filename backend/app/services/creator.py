@@ -1,15 +1,16 @@
 """Создаватор: кампания с двумя потоками и откат при сбое (`docs/implementation/05-editor-engine.md`)."""
 
-from app import db, errors
+from app import clock, db, errors, metrics
 from app.api.schemas import CampaignCreated, CreateCampaignIn
 from app.config import get_settings
 from app.countries import is_valid_country
 from app.keitaro.errors import KeitaroError
 from app.keitaro.provider import get_client
-from app.keitaro.schemas import KCampaign, KCampaignCreate
+from app.keitaro.schemas import KCampaign, KCampaignCreate, KFilter, KOfferBinding, KStreamCreate
 from app.locks import campaign_locks
-from app.models import Offer
-from app.services import catalog
+from app.models import Campaign, Offer, OperationLog
+from app.observability import get_request_id
+from app.services import catalog, sync, views
 
 
 async def _validate_input(input: CreateCampaignIn) -> CreateCampaignIn:
@@ -71,4 +72,43 @@ async def create_campaign(input: CreateCampaignIn) -> CampaignCreated:
     input = await _resolve_references(await _validate_input(input))
     campaign = await _create_remote(input)
     async with campaign_locks.holding_wait(campaign.id, 2 * get_settings().keitaro_timeout_seconds):
-        raise NotImplementedError
+        client = get_client()
+        flow1 = await client.create_stream(
+            KStreamCreate(
+                campaign_id=campaign.id,
+                name="Flow 1",
+                position=1,
+                schema_="redirect",
+                action_payload="https://google.com",
+                filters=[KFilter(name="country", mode="accept", payload=input.geo)],
+            )
+        )
+        flow2 = await client.create_stream(
+            KStreamCreate(
+                campaign_id=campaign.id,
+                name="Flow 2",
+                position=2,
+                schema_="landings",
+                offers=[KOfferBinding(offer_id=input.offer_id, share=100, state="active")],
+            )
+        )
+        async with db.write_tx() as session:
+            await sync.apply_remote_streams(
+                session, campaign, [flow1.to_raw(), flow2.to_raw()], created_via_wrapper=True
+            )
+            row = await session.get(Campaign, campaign.id)
+            if row is None:
+                raise errors.campaign_not_found(campaign.id)
+            row.geo = input.geo
+            session.add(
+                OperationLog(
+                    kind="create",
+                    campaign_id=campaign.id,
+                    ok=True,
+                    request_id=get_request_id(),
+                    created_at=clock.now(),
+                )
+            )
+            view = await views.campaign_view(session, campaign.id)
+        metrics.inc_create("ok")
+        return CampaignCreated(campaign=view, url=view.url or "")

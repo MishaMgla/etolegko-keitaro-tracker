@@ -45,7 +45,7 @@ backend/tests/api/test_creator_api.py
 - [x] 1. Валидация (Pydantic + `countries`): имя trim, гео нормализация и дубли, оффер в кэше (`catalog`).
 - [x] 2. ID домена/группы/источника — из входа или `catalog_with_defaults` (пусто и не передано → 422 с полем).
 - [x] 3. `create_campaign` → неоднозначная ошибка → 502 `may_exist=true`; иначе `acquire_wait` на ID кампании.
-- [ ] 4. Flow 1, Flow 2 (payload'ы из `payloads.md`), `write_tx`: `apply_remote_streams(..., created_via_wrapper=True)`, `geo`, `operation_log`, `metrics.inc_create("ok")`.
+- [x] 4. Flow 1, Flow 2 (payload'ы из `payloads.md`), `write_tx`: `apply_remote_streams(..., created_via_wrapper=True)`, `geo`, `operation_log`, `metrics.inc_create("ok")`.
 - [ ] 5. Сбой шагов 2–4 → `delete_campaign`; удаление локальных строк кампании, если появились; `operation_log` (`rollback`), метрика; 502 с `context`.
 - [ ] 6. Роутер, тесты, `verify`.
 
@@ -91,3 +91,5 @@ _(пусто)_
 - итерация 3: добавил обработку неоднозначной ошибки создания и тест; дальше подключить блокировку, потоки и откат.
 
 - итерация 4: подключил создание и ожидание блокировки кампании, проверил освобождение блокировки и неоднозначный тайм-аут; дальше потоки, сохранение и откат.
+
+- итерация 5: добавил создание потоков и локальное сохранение, тест успеха; дальше откат, роутер и проверка тестов (стенд БД зависает).

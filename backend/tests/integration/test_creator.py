@@ -117,6 +117,12 @@ async def test_create_waits_for_campaign_lock_and_releases_it(
         return KCampaign(id=123, name=input.name, alias="test")
 
     monkeypatch.setattr(creator, "_create_remote", create_remote)
+
+    class Client:
+        async def create_stream(self, payload: object) -> None:
+            raise NotImplementedError
+
+    monkeypatch.setattr(creator, "get_client", lambda: Client())
     await campaign_locks.acquire_wait(123, 1)
     task = asyncio.create_task(creator.create_campaign(body))
     try:
@@ -132,3 +138,58 @@ async def test_create_waits_for_campaign_lock_and_releases_it(
     lock = await campaign_locks.try_acquire(123)
     assert lock.locked()
     campaign_locks.release(123)
+
+
+async def test_create_flows_and_save(db: object, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sqlalchemy import select
+
+    from app.keitaro.schemas import KCampaign, KStream, KStreamCreate
+    from app.models import Campaign, OperationLog
+    from app.services import creator
+
+    async with database.write_tx() as session:
+        await make_offer(session, id=42)
+
+    class Client:
+        payloads: list[KStreamCreate] = []
+
+        async def create_campaign(self, payload: object) -> KCampaign:
+            return KCampaign(id=123, name="Test", alias="abc", domain="https://example.test")
+
+        async def create_stream(self, payload: KStreamCreate) -> KStream:
+            self.payloads.append(payload)
+            return KStream.model_validate(
+                {
+                    "id": 10 + payload.position,
+                    "name": payload.name,
+                    "position": payload.position,
+                    "schema": payload.schema_,
+                    "type": payload.type,
+                    "state": "active",
+                    "offers": [offer.model_dump() for offer in payload.offers],
+                }
+            )
+
+    client = Client()
+    monkeypatch.setattr(creator, "get_client", lambda: client)
+    result = await creator.create_campaign(
+        CreateCampaignIn(
+            name="Test",
+            geo=[" au", "AU", "ro"],
+            offer_id=42,
+            domain_id=1,
+            group_id=2,
+            traffic_source_id=3,
+        )
+    )
+    assert result.url == "https://example.test/abc"
+    assert [flow.position for flow in client.payloads] == [1, 2]
+    assert client.payloads[0].filters[0].payload == ["AU", "RO"]
+    assert client.payloads[0].action_payload == "https://google.com"
+    assert client.payloads[1].offers[0].share == 100
+    assert len(result.campaign.streams) == 2
+    async with database.read_session() as session:
+        campaign = await session.get(Campaign, 123)
+        assert campaign is not None and campaign.synced and campaign.created_via_wrapper
+        assert campaign.geo == ["AU", "RO"]
+        assert await session.scalar(select(OperationLog).where(OperationLog.kind == "create")) is not None
