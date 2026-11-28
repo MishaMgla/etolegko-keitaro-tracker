@@ -47,15 +47,17 @@ export function OfferActions({
       <DropdownMenuContent align="end">
         {row.status === 'active' ? (
           <>
-            <DropdownMenuItem onSelect={() => run(row.pinned ? 'unpin' : 'pin')}>
+            <DropdownMenuItem disabled={disabled || busy} onSelect={() => run(row.pinned ? 'unpin' : 'pin')}>
               {row.pinned ? 'Открепить' : 'Закрепить'}
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => run('remove')}>Удалить</DropdownMenuItem>
+            <DropdownMenuItem disabled={disabled || busy} onSelect={() => run('remove')}>
+              Удалить
+            </DropdownMenuItem>
           </>
-        ) : row.in_catalog ? (
-          <DropdownMenuItem onSelect={() => run('restore')}>Вернуть</DropdownMenuItem>
         ) : (
-          <DropdownMenuItem disabled>Оффера нет в каталоге</DropdownMenuItem>
+          <DropdownMenuItem disabled={disabled || busy || !row.in_catalog} onSelect={() => run('restore')}>
+            Вернуть{!row.in_catalog && ' — Оффера нет в каталоге'}
+          </DropdownMenuItem>
         )}
       </DropdownMenuContent>
     </DropdownMenu>

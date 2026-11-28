@@ -26,7 +26,7 @@ describe('Добавление оффера', () => {
     let search = '';
     let body: unknown;
     const offers = [101, 102, 103, 104].map((offer_id) =>
-      makeOfferRow({ offer_id, share: 25, base_share: 33, changed: { share: true } }),
+      makeOfferRow({ offer_id, share: 25, base_share: offer_id === 101 ? 34 : 33, changed: { share: true } }),
     );
     server.use(
       http.get('/api/offers', ({ request }) => {
@@ -37,7 +37,12 @@ describe('Добавление оффера', () => {
       }),
       http.post('/api/streams/11/offers', async ({ request }) => {
         body = await request.json();
-        return HttpResponse.json(makeStreamMutationResult({ stream: makeStreamView({ offers }) }));
+        return HttpResponse.json(
+          makeStreamMutationResult({
+            stream: makeStreamView({ offers, dirty: true, changes_count: 4 }),
+            notices: [{ code: 'all_pinned_new_zero', level: 'warning', text: 'Все закреплены' }],
+          }),
+        );
       }),
     );
     const client = createTestQueryClient();
@@ -47,7 +52,14 @@ describe('Добавление оффера', () => {
     await user.type(screen.getByRole('combobox', { name: 'Поиск оффера' }), 'Новый');
     await user.click(await screen.findByRole('option', { name: /Новый/ }));
     await user.click(screen.getByRole('button', { name: 'Добавить' }));
-    expect(await screen.findAllByText('33 → 25')).toHaveLength(4);
+    expect(await screen.findAllByText('33 → 25')).toHaveLength(3);
+    expect(screen.getByText('34 → 25')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Офферы' })).toHaveClass('bg-yellow-50');
+    expect(screen.getByText('Есть изменения: 4')).toBeInTheDocument();
+    expect((await screen.findByText('Все закреплены')).closest('[data-sonner-toast]')).toHaveAttribute(
+      'data-type',
+      'warning',
+    );
     expect(search).toBe('11');
     expect(body).toEqual({ offer_id: 104 });
   });

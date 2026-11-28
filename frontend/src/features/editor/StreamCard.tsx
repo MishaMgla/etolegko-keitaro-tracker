@@ -1,5 +1,5 @@
 import { useIsMutating } from '@tanstack/react-query';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useId, useRef, useState } from 'react';
 
 import { mutationKeys, useStreamAction } from '@/api/hooks';
 import { Button } from '@/components/ui/button';
@@ -86,6 +86,7 @@ function OffersTable({ stream }: { stream: StreamView }) {
 export function StreamCard({ stream, actionsSlot, bannersSlot, footerSlot }: StreamCardProps) {
   const titleId = useId();
   const [historyOpen, setHistoryOpen] = useState(false);
+  const historyRef = useRef<HTMLButtonElement>(null);
   const action = useStreamAction(stream.id);
   const busy = useIsMutating({ mutationKey: mutationKeys.stream(stream.id) }) > 0;
   const run = (type: 'normalize' | 'cancel') =>
@@ -136,10 +137,21 @@ export function StreamCard({ stream, actionsSlot, bannersSlot, footerSlot }: Str
             >
               Отменить
             </Button>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => setHistoryOpen(true)}>
+            <Button
+              ref={historyRef}
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setHistoryOpen(true)}
+            >
               История
             </Button>
-            <HistorySheet streamId={stream.id} open={historyOpen} onOpenChange={setHistoryOpen} />
+            <HistorySheet
+              streamId={stream.id}
+              open={historyOpen}
+              onOpenChange={setHistoryOpen}
+              triggerRef={historyRef}
+            />
           </div>
         )}
         {bannersSlot}

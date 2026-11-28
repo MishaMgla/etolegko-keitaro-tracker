@@ -1,5 +1,5 @@
 import { screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { callsTo, server } from '@/test/msw';
 
@@ -184,6 +184,16 @@ describe('StreamCard', () => {
     expect(screen.getByRole('button', { name: 'История' })).toBeDisabled();
     expect(screen.getAllByRole('button', { name: 'Удалить' })[0]).toBeDisabled();
     release();
+  });
+
+  it.each(['escape', 'close'])('возвращает фокус после закрытия истории: %s', async (method) => {
+    const { user } = renderWithProviders(<StreamCard stream={makeStreamView()} />);
+    const trigger = screen.getByRole('button', { name: 'История' });
+    await user.click(trigger);
+    const dialog = await screen.findByRole('dialog', { name: 'История' });
+    if (method === 'escape') await user.keyboard('{Escape}');
+    else await user.click(within(dialog).getByRole('button', { name: 'Закрыть' }));
+    await vi.waitFor(() => expect(trigger).toHaveFocus());
   });
 
   it('открывает историю потока', async () => {

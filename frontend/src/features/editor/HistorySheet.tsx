@@ -1,3 +1,5 @@
+import type { RefObject } from 'react';
+
 import { useStreamEvents } from '@/api/hooks';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -73,14 +75,23 @@ export function HistorySheet({
   streamId,
   open,
   onOpenChange,
+  triggerRef,
 }: {
   streamId: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  triggerRef?: RefObject<HTMLButtonElement | null>;
 }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent>
+      <SheetContent
+        onCloseAutoFocus={(event) => {
+          if (triggerRef?.current) {
+            event.preventDefault();
+            triggerRef.current.focus();
+          }
+        }}
+      >
         <SheetHeader>
           <SheetTitle>История</SheetTitle>
           <SheetDescription>История изменений потока</SheetDescription>
