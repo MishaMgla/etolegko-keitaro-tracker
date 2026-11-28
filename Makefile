@@ -54,4 +54,8 @@ types:
 	bash scripts/gen_types.sh
 
 backup:
-	@echo "backup: пока не реализовано"
+ifeq ($(DOCKER),1)
+	docker compose exec backend python /app/scripts/backup.py --out /app/data/backups $(if $(PROFILE),--profile $(PROFILE))
+else
+	cd backend && $(UV_RUN_ENV) python ../scripts/backup.py --out ../backups $(if $(PROFILE),--profile $(PROFILE))
+endif

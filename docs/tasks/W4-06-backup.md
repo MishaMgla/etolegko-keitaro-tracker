@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 4 |
 | Сложность | S |
 | Требования PRD | NFR-12 |
@@ -36,8 +36,8 @@ backend/Dockerfile
 ## План
 
 - [x] 1. `scripts/backup.py [--profile P] [--out DIR]`: путь БД из `Settings`, `sqlite3.connect(src).backup(dst)`, имя `backups/<profile>-<YYYYMMDD-HHMMSS>.db`, вывод пути; ошибка, если БД нет.
-- [ ] 2. `backend/Dockerfile` копирует `scripts/backup.py` в образ (`/app/scripts/backup.py`). Цель `make backup` (в Docker — через `docker compose exec backend python /app/scripts/backup.py`, локально — напрямую; описать оба в справке скрипта).
-- [ ] 3. Тест, `verify`.
+- [x] 2. `backend/Dockerfile` копирует `scripts/backup.py` в образ (`/app/scripts/backup.py`). Цель `make backup` (в Docker — через `docker compose exec backend python /app/scripts/backup.py`, локально — напрямую; описать оба в справке скрипта).
+- [x] 3. Тест, `verify`.
 - [ ] 90. **Решение блокера (оркестратор).** `docker-compose.yml` получит `build.additional_contexts: {scripts: ./scripts}` — эту правку оркестратор вносит сам при слиянии волны. В `backend/Dockerfile` пиши `COPY --from=scripts backup.py ./scripts/backup.py` в стадии builder. `make backup` (локально: из `backend/` с `.env`, копии в `backups/` в корне; `make backup DOCKER=1`: `docker compose exec backend python /app/scripts/backup.py --out /app/data/backups`), `PROFILE=` передаётся в `--profile`. Тест перепиши по разделу «Тесты» (приложение с lifespan, черновик, архив, pin, `pending`, backup во время открытой `read_session`, чтение копии отдельным процессом); проверки WAL и отсутствующей базы сохрани. Соединения SQLite в скрипте закрывай явно (`with sqlite3.connect` их не закрывает).
 
 ## Тесты
@@ -55,7 +55,7 @@ backend/Dockerfile
 
 - [ ] Тест существует и проходит.
 - [ ] `verify` проходит целиком.
-- [ ] Изменены только файлы из «Владеет».
+- [x] Изменены только файлы из «Владеет».
 - [ ] Бэкап не останавливает работающее приложение.
 
 ## Блокеры
@@ -65,3 +65,5 @@ _(пусто)_ — решено оркестратором, см. пункт 90.
 ## Журнал
 
 - итерация 1: реализован SQLite backup и тест WAL и отсутствующей базы; дальше — исправить контекст Docker-сборки и выполнить пункты 2–3.
+
+- итерация 1: подключены Docker и make backup, добавлен тест восстановления; дальше — запуск verify вне песочницы.

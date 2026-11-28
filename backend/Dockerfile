@@ -18,6 +18,7 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
+COPY --from=scripts backup.py ./scripts/backup.py
 RUN find alembic app -type d -name __pycache__ -prune -exec rm -rf {} +
 
 FROM python:3.12-slim-bookworm

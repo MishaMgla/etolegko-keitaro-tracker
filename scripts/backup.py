@@ -4,6 +4,7 @@
 import argparse
 import sqlite3
 import sys
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
@@ -14,7 +15,10 @@ from app.config import Settings  # noqa: E402
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Локально: make backup; в Docker: make backup DOCKER=1. Профиль: PROFILE=fake.",
+    )
     parser.add_argument("--profile", choices=("emulator", "fake"))
     parser.add_argument("--out", type=Path, default=Path("backups"))
     args = parser.parse_args()
@@ -27,8 +31,8 @@ def main() -> None:
     with destination.open("x"):
         pass
     try:
-        with sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True) as src:
-            with sqlite3.connect(destination) as dst:
+        with closing(sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True)) as src:
+            with closing(sqlite3.connect(destination)) as dst:
                 src.backup(dst)
     except Exception:
         destination.unlink(missing_ok=True)
