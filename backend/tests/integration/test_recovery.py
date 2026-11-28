@@ -132,7 +132,7 @@ async def test_recover_unavailable_get_keeps_pending(keitaro_mock: KeitaroMock) 
         await factories.make_binding(s, 5000, 18001)
         push = await factories.make_pending_push(s, 5000)
         push_id = push.id
-    keitaro_mock.get("/streams/5000").mock(side_effect=httpx.ReadTimeout("timeout"))
+    route = keitaro_mock.get("/streams/5000").mock(side_effect=httpx.ReadTimeout("timeout"))
     with pytest.raises(DomainError) as caught:
         await recovery.recover(push_id)
     assert caught.value.code == "push_outcome_unknown"
@@ -142,6 +142,11 @@ async def test_recover_unavailable_get_keeps_pending(keitaro_mock: KeitaroMock) 
     with pytest.raises(DomainError) as caught:
         await editor.add_offer(5000, 18002)
     assert caught.value.code == "push_in_progress"
+    route.mock(
+        side_effect=None,
+        return_value=httpx.Response(200, json=stream_payload(offers=[(18001, "active", 100)])),
+    )
+    assert (await recovery.recheck(5000)).status == "recovered"
 
 
 async def test_ambiguous_resend_restarts_settle(keitaro_mock: KeitaroMock, clock: ManualClock) -> None:

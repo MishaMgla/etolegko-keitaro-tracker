@@ -39,9 +39,9 @@ backend/tests/integration/test_recovery_crash.py
 
 ## План
 
-- [ ] 1. `recover`: `ambiguous_at` для брошенной; `get_stream` (404 → поток удалён, `failed` `stream_deleted`; ошибка → `outcome_unknown=True`, 409 `push_outcome_unknown`); `check_raw` → проблемы → `conflict` + флаг потока + 409 `stream_readonly`; `decide_recovery` → `confirm` / `settling` (409 `push_settling` с `retry_after_seconds`) / `resend` (повтор PUT того же снимка, `put_count += 1`; неоднозначная ошибка повтора → новый `ambiguous_at`) / `conflict`.
-- [ ] 2. `recheck`: блокировка кампании → `find_pending` (нет → 409 `nothing_to_recheck`) → `recover`.
-- [ ] 3. `resolve_from_list`: то же решение без GET, без PUT внутри транзакции.
+- [x] 1. `recover`: `ambiguous_at` для брошенной; `get_stream` (404 → поток удалён, `failed` `stream_deleted`; ошибка → `outcome_unknown=True`, 409 `push_outcome_unknown`); `check_raw` → проблемы → `conflict` + флаг потока + 409 `stream_readonly`; `decide_recovery` → `confirm` / `settling` (409 `push_settling` с `retry_after_seconds`) / `resend` (повтор PUT того же снимка, `put_count += 1`; неоднозначная ошибка повтора → новый `ambiguous_at`) / `conflict`.
+- [x] 2. `recheck`: блокировка кампании → `find_pending` (нет → 409 `nothing_to_recheck`) → `recover`.
+- [x] 3. `resolve_from_list`: то же решение без GET, без PUT внутри транзакции.
 - [ ] 4. Тесты, `verify`.
 
 ## Тесты
@@ -101,3 +101,5 @@ _(пусто)_
 итерация 8: добавлены сценарии четырёх сбоев PUT на fake in-process; дальше — проверить их выполнение, тест падения и остальные сценарии (pytest зависает при подготовке SQLite; ruff и mypy проходят)
 
 итерация 9: добавлены сценарии падения после PUT и resolve_from_list; дальше — проверить pytest и оставшиеся сценарии (SQLite зависает при подготовке, ruff и mypy проходят)
+
+итерация 10: добавлены сценарии 500 после PUT и восстановления после сбоя GET; дальше — запустить pytest и verify в окружении раннера (SQLite зависает при подготовке)

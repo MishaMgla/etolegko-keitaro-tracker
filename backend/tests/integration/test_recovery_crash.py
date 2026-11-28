@@ -1,7 +1,9 @@
 """Recovery against the in-process Keitaro emulator."""
 
 from pathlib import Path
+from typing import Literal
 
+import httpx
 import pytest
 from fake_keitaro.scenarios import seed_video
 from fastapi import FastAPI
@@ -18,15 +20,17 @@ from tests.helpers import FaultInjectingTransport, FaultMode, ManualClock
 
 
 @pytest.mark.parametrize(
-    "mode", ["timeout_before", "delayed_apply", "timeout_after_apply", "close_after_apply"]
+    "mode",
+    ["timeout_before", "delayed_apply", "timeout_after_apply", "close_after_apply", "status_500_after_apply"],
 )
 async def test_recovery_with_fake(
-    mode: FaultMode,
+    mode: FaultMode | Literal["status_500_after_apply"],
     settings: Settings,
     db: Path,
     clock: ManualClock,
     fake_keitaro_app: FastAPI,
     fake_transport: FaultInjectingTransport,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app import db as database
 
@@ -48,7 +52,19 @@ async def test_recovery_with_fake(
     )
     set_client(client)
     try:
-        fake_transport.add("PUT", f"/streams/{stream_id}", mode)
+        if mode == "status_500_after_apply":
+            original = fake_transport.handle_async_request
+
+            async def fail_after_apply(request: httpx.Request) -> httpx.Response:
+                response = await original(request)
+                if request.method == "PUT":
+                    await response.aclose()
+                    return httpx.Response(500, request=request)
+                return response
+
+            monkeypatch.setattr(fake_transport, "handle_async_request", fail_after_apply)
+        else:
+            fake_transport.add("PUT", f"/streams/{stream_id}", mode)
         if mode in ("timeout_before", "delayed_apply"):
             with pytest.raises(DomainError) as caught:
                 await publisher.push(stream_id, False)
