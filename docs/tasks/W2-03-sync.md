@@ -40,7 +40,7 @@ backend/tests/integration/test_sync_list.py
 
 ## План
 
-- [ ] 1. `apply_remote_streams` (внутри уже открытой `write_tx`): upsert потоков; исчезнувшие → `deleted_in_keitaro`; для офферных — `parse_remote` (проблемы → `has_duplicates` / `invalid_remote_state`), `merge(..., normalize_pending=stream.normalize_pending)`, при `needs_recompute` — `shares.recompute` по активным строкам; `external_change` при `base_changed`; поток с `pending` — пропуск слияния + notice `push_checking`.
+- [ ] 1. `apply_remote_streams` (внутри уже открытой `write_tx`): upsert потоков; исчезнувшие → `deleted_in_keitaro`; для офферных — `parse_remote`; **если проблемы есть** (`duplicates` → `has_duplicates`, `invalid_state`/`invalid_shape`/`not_landings` → `invalid_remote_state`) — поток помечается, `merge` **не вызывается**, оба локальных слоя не трогаются (контракт `merge.parse_remote`); иначе `merge(..., normalize_pending=stream.normalize_pending)`, при `needs_recompute` — `shares.recompute` по активным строкам; `external_change` при `base_changed`; поток с `pending` — пропуск слияния + notice `push_checking`.
 - [ ] 2. `fetch`: блокировка → (`get_campaign`, если кампании нет локально) → `list_streams` → `write_tx` с `apply_remote_streams` → `synced=True`; 404 кампании → `deleted_in_keitaro`; ошибки сети и 401 → данные не тронуты.
 - [ ] 3. `open_campaign`: нет локально или `synced=False` → `fetch`; иначе ничего.
 - [ ] 4. `list_campaigns`: `auto` — Keitaro только если `campaigns_listed_at` старше TTL; `force` — всегда; пропавшие → `deleted_in_keitaro`; ошибка Keitaro → кэш + `stale=True`.
@@ -56,7 +56,7 @@ backend/tests/integration/test_sync_list.py
 - «Выровнять переживает Fetch»: `normalize_pending=True`, K без изменений → доли пересчитаны, поток жёлтый;
 - повторный Fetch без изменений → ни одного нового события, данные те же;
 - поток пропал из ответа → `deleted_in_keitaro`; кампания 404 → `deleted_in_keitaro`;
-- дубли в ответе → `has_duplicates=True`; `state="weird"` → `invalid_remote_state=True`;
+- дубли в ответе → `has_duplicates=True`; `state="weird"` → `invalid_remote_state=True`, локальные слои (Remove, pin) не изменились; следующий корректный ответ сливается обычно и снимает флаг;
 - поток с `pending` → не слит, notice `push_checking`, остальные потоки слиты;
 - занятая блокировка (взята в тесте) → `LockBusy`;
 - 500 / сеть → данные без изменений;
