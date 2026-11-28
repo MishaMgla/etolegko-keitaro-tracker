@@ -109,36 +109,44 @@ async def test_timeout_does_not_retry_or_delete(client: httpx.AsyncClient, keita
         (httpx.ReadTimeout("timeout"), "keitaro_unavailable", None),
     ],
 )
+@pytest.mark.parametrize("position", [1, 2])
 async def test_flow_failure_preserves_keitaro_error(
     client: httpx.AsyncClient,
     keitaro_mock: KeitaroMock,
     failure: httpx.Response | Exception,
     code: str,
     status: int | None,
+    position: int,
 ) -> None:
     async with db.write_tx() as session:
         await make_offer(session, id=42)
     keitaro_mock.post("/campaigns").respond(201, json=campaign_payload())
-    keitaro_mock.post("/streams").mock(side_effect=[failure])
+    replies = [httpx.Response(201, json=stream_payload(5001, schema="redirect"))] if position == 2 else []
+    keitaro_mock.post("/streams").mock(side_effect=[*replies, failure])
     keitaro_mock.delete("/campaigns/1000").respond(204)
     response = await client.post("/api/campaigns", json=BODY)
     assert response.status_code == 502
     body = response.json()
     assert body["code"] == code
-    assert body["context"]["step"] == "create_flow_1"
+    assert body["context"]["step"] == f"create_flow_{position}"
     assert body["context"]["rolled_back"] is True
     assert body["context"].get("keitaro_status") == status
     assert body["context"]["keitaro_message"]
 
 
-async def test_invalid_flow2_rolls_back(client: httpx.AsyncClient, keitaro_mock: KeitaroMock) -> None:
+@pytest.mark.parametrize(
+    "offers", [[(42, "active", 50)], [(42, "active", 100), (42, "active", 100)], [(43, "active", 100)]]
+)
+async def test_invalid_flow2_rolls_back(
+    client: httpx.AsyncClient, keitaro_mock: KeitaroMock, offers: list[tuple[int, str, int]]
+) -> None:
     async with db.write_tx() as session:
         await make_offer(session, id=42)
     keitaro_mock.post("/campaigns").respond(201, json=campaign_payload())
     keitaro_mock.post("/streams").mock(
         side_effect=[
             httpx.Response(201, json=stream_payload(5001, schema="redirect")),
-            httpx.Response(201, json=stream_payload(5002, offers=[(42, "active", 50)])),
+            httpx.Response(201, json=stream_payload(5002, offers=offers)),
         ]
     )
     keitaro_mock.delete("/campaigns/1000").respond(204)
@@ -146,3 +154,33 @@ async def test_invalid_flow2_rolls_back(client: httpx.AsyncClient, keitaro_mock:
     assert response.status_code == 502
     assert response.json()["context"]["step"] == "create_flow_2"
     assert response.json()["context"]["rolled_back"] is True
+
+
+async def test_defaults_are_sent_in_campaign_request(
+    client: httpx.AsyncClient, keitaro_mock: KeitaroMock
+) -> None:
+    async with db.write_tx() as session:
+        await make_offer(session, id=42)
+    keitaro_mock.get("/domains").respond(200, json=[{"id": 11, "name": "domain"}])
+    keitaro_mock.get("/groups").respond(
+        200, json=[{"id": 12, "name": "FORTESTS"}, {"id": 99, "name": "other"}]
+    )
+    keitaro_mock.get("/traffic_sources").respond(200, json=[{"id": 13, "name": "source"}])
+    keitaro_mock.post("/campaigns").respond(201, json=campaign_payload())
+    keitaro_mock.post("/streams").mock(
+        side_effect=[
+            httpx.Response(201, json=stream_payload(5001, schema="redirect")),
+            httpx.Response(201, json=stream_payload(5002, offers=[(42, "active", 100)])),
+        ]
+    )
+    response = await client.post("/api/campaigns", json={"name": "Test", "geo": ["AU"], "offer_id": 42})
+    assert response.status_code == 201
+    request = next(request for request in keitaro_mock.requests if request.url.path.endswith("/campaigns"))
+    assert json.loads(request.content) == {
+        "name": "Test",
+        "domain_id": 11,
+        "group_id": 12,
+        "traffic_source_id": 13,
+        "type": "position",
+        "state": "active",
+    }
