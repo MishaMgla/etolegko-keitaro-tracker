@@ -43,7 +43,7 @@ backend/tests/integration/test_publisher.py
 - [x] 3. GET потока: 404 → поток удалён, `failed` `stream_deleted`; прочие ошибки → `failed`, 502; `check_raw` → проблемы → поток помечен, `failed`, 409 `stream_readonly`; `decide_before_put`.
 - [x] 4. PUT (кроме `pin_only`), `put_count += 1`; ошибки по таблице: `KeitaroUnavailable` → `failed`; 401/403 → `failed` `keitaro_auth_failed`; 404 → поток удалён; 406 → `failed` `offer_rejected` с `offer_id`; `may_have_applied` → `mark_ambiguous` + `recovery.recover`.
 - [x] 5. `confirm` (одна `write_tx`: `UPDATE … WHERE status='pending'`, база := снимок, `base_pinned`, `normalize_pending=False`, `last_pushed_at`, событие `push`, `operation_log`); `finish`.
-- [ ] 6. Тесты, `verify`.
+- [x] 6. Тесты, `verify`.
 
 ## Тесты
 
@@ -73,11 +73,11 @@ backend/tests/integration/test_publisher.py
 
 ## Критерии приёмки
 
-- [ ] Все тесты из «Тесты» существуют и проходят.
-- [ ] `verify` проходит целиком.
-- [ ] Изменены только файлы из «Владеет».
-- [ ] Каждая попытка завершается определённым статусом либо передана в `recovery`; нет пути, оставляющего `pending` без `ambiguous_at` или причины.
-- [ ] HTTP вне транзакций; T1 закрыта до GET.
+- [x] Все тесты из «Тесты» существуют и проходят.
+- [x] `verify` проходит целиком.
+- [x] Изменены только файлы из «Владеет».
+- [x] Каждая попытка завершается определённым статусом либо передана в `recovery`; нет пути, оставляющего `pending` без `ambiguous_at` или причины.
+- [x] HTTP вне транзакций; T1 закрыта до GET.
 - [ ] [оркестратор] Ревью диффа `gpt-6.2-sol` проведено.
 
 ## Блокеры
@@ -91,3 +91,4 @@ _(пусто)_
 - итерация 1: пункт 3 — GET перед PUT, исходы фазы GET, конфликт и `finish`; прерывание до PUT → `failed` `push_interrupted`; дальше — PUT.
 - итерация 1: пункт 4 — PUT, отказы без применения, `mark_ambiguous` + `recovery.recover`; 400/406 без ID оффера записывается как `keitaro_error` (502); дальше — `confirm`.
 - итерация 1: пункт 5 — `confirm` (одна транзакция), сбой SQLite в T2 оставляет `pending` с `ambiguous_at`; дальше — полный прогон и приёмка.
+- итерация 1: пункт 6 — `verify` проходит (57 тестов publisher; весь набор бэкенда — 1058), приёмка отмечена; дальше — ревью оркестратора (`inc_push` вызывает HTTP-слой W4-02, publisher метрики не трогает).
