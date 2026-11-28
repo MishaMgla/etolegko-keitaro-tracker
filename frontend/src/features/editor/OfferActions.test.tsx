@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { queryKeys } from '@/api/hooks';
 import { makeCampaignView, makeOfferRow, makeStreamMutationResult, makeStreamView } from '@/test/factories';
 import { createTestQueryClient, renderWithProviders } from '@/test/render';
-import { server } from '@/test/msw';
+import { callsTo, server } from '@/test/msw';
 
 import { StreamCard } from './StreamCard';
 
@@ -26,6 +26,18 @@ describe('Действия оффера', () => {
     await user.hover(within(rows[2]).getByText('Вернуть').parentElement!);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Оффера нет в каталоге');
     expect(within(rows[3]).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('открывает меню строки с клавиатуры и выполняет действие', async () => {
+    const { user } = renderWithProviders(
+      <StreamCard stream={makeStreamView({ offers: [makeOfferRow()] })} />,
+    );
+    const trigger = screen.getByRole('button', { name: 'Действия оффера' });
+    trigger.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('menuitem', { name: 'Закрепить' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(callsTo('POST', '/api/streams/11/offers/101/pin')).toBe(1);
   });
 
   it('удаляет оффер и обновляет строку из ответа', async () => {

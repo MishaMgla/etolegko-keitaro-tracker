@@ -14,7 +14,11 @@ export function AddOfferControl({ streamId, disabled = false }: { streamId: numb
 
   return (
     <div className="flex flex-wrap items-end gap-2">
-      <div className="min-w-0 flex-1 space-y-1">
+      <fieldset
+        key={String(busy || disabled)}
+        disabled={busy || disabled}
+        className="min-w-0 flex-1 space-y-1"
+      >
         <label htmlFor={id} className="text-sm">
           Оффер
         </label>
@@ -24,7 +28,7 @@ export function AddOfferControl({ streamId, disabled = false }: { streamId: numb
           onChange={(offer) => setOfferId(offer?.id ?? null)}
           excludeStreamId={streamId}
         />
-      </div>
+      </fieldset>
       <Button
         type="button"
         disabled={disabled || busy || offerId === null}

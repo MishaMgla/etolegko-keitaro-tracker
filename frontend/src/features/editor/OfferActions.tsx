@@ -1,9 +1,15 @@
 import { useIsMutating } from '@tanstack/react-query';
-import { PinIcon, PinOffIcon } from 'lucide-react';
+import { MoreHorizontalIcon, PinIcon, PinOffIcon } from 'lucide-react';
 
 import { mutationKeys, useStreamAction } from '@/api/hooks';
 import type { OfferRow } from '@/api/types';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { showApiError } from '@/features/campaigns/show-api-error';
 
@@ -24,6 +30,36 @@ export function OfferActions({
       { type, offerId: row.offer_id },
       { onError: (error) => showApiError(error, 'Не удалось изменить оффер.') },
     );
+  const menu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Действия оффера"
+          disabled={disabled || busy}
+          className="sm:hidden"
+        >
+          <MoreHorizontalIcon aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {row.status === 'active' ? (
+          <>
+            <DropdownMenuItem onSelect={() => run(row.pinned ? 'unpin' : 'pin')}>
+              {row.pinned ? 'Открепить' : 'Закрепить'}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => run('remove')}>Удалить</DropdownMenuItem>
+          </>
+        ) : row.in_catalog ? (
+          <DropdownMenuItem onSelect={() => run('restore')}>Вернуть</DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem disabled>Оффера нет в каталоге</DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
   if (row.status === 'removed') {
     const button = (
       <Button
@@ -36,38 +72,48 @@ export function OfferActions({
         Вернуть
       </Button>
     );
-    return row.in_catalog ? (
-      button
-    ) : (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span tabIndex={0}>{button}</span>
-        </TooltipTrigger>
-        <TooltipContent>Оффера нет в каталоге</TooltipContent>
-      </Tooltip>
+    return (
+      <>
+        {menu}
+        <span className="max-sm:hidden">
+          {row.in_catalog ? (
+            button
+          ) : (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span tabIndex={0}>{button}</span>
+              </TooltipTrigger>
+              <TooltipContent>Оффера нет в каталоге</TooltipContent>
+            </Tooltip>
+          )}
+        </span>
+      </>
     );
   }
   return (
-    <div className="inline-flex gap-1">
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        aria-label={row.pinned ? 'Открепить' : 'Закрепить'}
-        disabled={disabled || busy}
-        onClick={() => run(row.pinned ? 'unpin' : 'pin')}
-      >
-        {row.pinned ? <PinOffIcon aria-hidden /> : <PinIcon aria-hidden />}
-      </Button>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={disabled || busy}
-        onClick={() => run('remove')}
-      >
-        Удалить
-      </Button>
-    </div>
+    <>
+      {menu}
+      <div className="inline-flex gap-1 max-sm:hidden">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={row.pinned ? 'Открепить' : 'Закрепить'}
+          disabled={disabled || busy}
+          onClick={() => run(row.pinned ? 'unpin' : 'pin')}
+        >
+          {row.pinned ? <PinOffIcon aria-hidden /> : <PinIcon aria-hidden />}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabled || busy}
+          onClick={() => run('remove')}
+        >
+          Удалить
+        </Button>
+      </div>
+    </>
   );
 }

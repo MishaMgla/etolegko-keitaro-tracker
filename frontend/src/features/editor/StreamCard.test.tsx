@@ -3,8 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { callsTo, server } from '@/test/msw';
 
-import { makeNotice, makeOfferRow, makeStreamMutationResult, makeStreamView } from '@/test/factories';
-import { renderWithProviders } from '@/test/render';
+import {
+  makeCampaignView,
+  makeNotice,
+  makeOfferRow,
+  makeStreamMutationResult,
+  makeStreamView,
+} from '@/test/factories';
+import { createTestQueryClient, renderWithProviders } from '@/test/render';
+import { queryKeys, useCampaign } from '@/api/hooks';
 
 import { StreamCard } from './StreamCard';
 
@@ -120,6 +127,27 @@ describe('StreamCard', () => {
     expect(callsTo('POST', '/api/streams/11/cancel')).toBe(1);
   });
 
+  it('после отмены показывает поток без изменений', async () => {
+    server.use(
+      http.post('/api/streams/11/cancel', () =>
+        HttpResponse.json(makeStreamMutationResult({ stream: makeStreamView({ dirty: false }) })),
+      ),
+    );
+    const client = createTestQueryClient();
+    client.setQueryData(
+      queryKeys.campaign(1),
+      makeCampaignView({ streams: [makeStreamView({ dirty: true })] }),
+    );
+    function CachedCard() {
+      const campaign = useCampaign(1);
+      return campaign.data ? <StreamCard stream={campaign.data.streams[0]} /> : null;
+    }
+    const { user } = renderWithProviders(<CachedCard />, { queryClient: client });
+    await user.click(screen.getByRole('button', { name: 'Отменить' }));
+    expect(await screen.findByRole('button', { name: 'Отменить' })).toBeDisabled();
+    expect(card()).not.toHaveClass('bg-yellow-50');
+  });
+
   it('показывает предупреждение ответа как жёлтый toast', async () => {
     server.use(
       http.post('/api/streams/11/normalize', () =>
@@ -136,6 +164,26 @@ describe('StreamCard', () => {
       'data-type',
       'warning',
     );
+  });
+
+  it('блокирует все действия потока во время мутации', async () => {
+    let release!: () => void;
+    server.use(
+      http.post('/api/streams/11/normalize', async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return HttpResponse.json(makeStreamMutationResult());
+      }),
+    );
+    const { user } = renderWithProviders(
+      <StreamCard stream={makeStreamView({ dirty: true, share_sum_invalid: true })} />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Выровнять доли' }));
+    expect(screen.getByRole('button', { name: 'Оффер' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'История' })).toBeDisabled();
+    expect(screen.getAllByRole('button', { name: 'Удалить' })[0]).toBeDisabled();
+    release();
   });
 
   it('открывает историю потока', async () => {
