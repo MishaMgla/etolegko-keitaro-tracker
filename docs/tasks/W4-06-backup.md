@@ -47,7 +47,7 @@ backend/Dockerfile
 
 ```bash verify
 (cd backend && uv run pytest tests/integration/test_backup.py -q)
-(cd backend && uv run ruff check ../scripts/backup.py tests)
+(cd backend && uv run ruff check ../scripts/backup.py app tests && uv run ruff format --check ../scripts/backup.py app tests && uv run mypy app tests)
 ```
 
 ## Критерии приёмки

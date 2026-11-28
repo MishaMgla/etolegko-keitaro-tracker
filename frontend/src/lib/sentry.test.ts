@@ -23,7 +23,13 @@ describe('initSentry', () => {
     initSentry();
     const options = vi.mocked(Sentry.init).mock.calls[0][0];
     expect(options?.dsn).toBe('https://public@example.invalid/1');
-    const event = options?.beforeSend?.({ type: undefined, request: { url: 'https://example.invalid/path?secret=123#part' } }, {});
-    expect(event).toEqual({ request: { url: 'https://example.invalid/path#part' }, tags: { request_id: 'request-123' } });
+    const event = options?.beforeSend?.(
+      { type: undefined, request: { url: 'https://example.invalid/path?secret=123#part' } },
+      {},
+    );
+    expect(event).toEqual({
+      request: { url: 'https://example.invalid/path#part' },
+      tags: { request_id: 'request-123' },
+    });
   });
 });

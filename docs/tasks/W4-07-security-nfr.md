@@ -48,6 +48,7 @@ scripts/check_proxy.sh
 
 ```bash verify
 (cd backend && uv run pytest tests/integration/test_no_secret_leak.py tests/test_nfr.py -q)
+(cd backend && uv run ruff check app tests && uv run ruff format --check app tests && uv run mypy app tests)
 bash -n scripts/check_proxy.sh
 ```
 
