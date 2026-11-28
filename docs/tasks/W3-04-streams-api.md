@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 3 |
 | Сложность | M |
 | Требования PRD | ED-5..8, ED-11, ED-17 (HTTP), NFR-7 |
@@ -33,8 +33,8 @@ backend/tests/api/test_streams_api.py
 
 ## План
 
-- [ ] 1. Обработчики действий → сервис → `views.stream_view` в `read_session` → `StreamMutationResult`.
-- [ ] 2. `GET /api/streams/{id}/events` с курсором.
+- [x] 1. Обработчики действий → сервис → `views.stream_view` в `read_session` → `StreamMutationResult`.
+- [x] 2. `GET /api/streams/{id}/events` с курсором.
 - [ ] 3. Тесты, `verify`.
 
 ## Тесты
@@ -66,4 +66,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+- итерация 1: реализованы действия, история и тесты; далее проверить pytest и verify (потоки окружения зависают).
