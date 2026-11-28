@@ -132,6 +132,24 @@ async def test_failed_rollback_reports_context_log_and_metric(
     assert 'campaign_create_total{result="rollback_failed"} 1.0' in metrics.text
 
 
+@pytest.mark.parametrize("domain", [None, ""])
+async def test_missing_domain_rolls_back(
+    client: httpx.AsyncClient, keitaro_mock: KeitaroMock, domain: str | None
+) -> None:
+    await prepare(keitaro_mock)
+    keitaro_mock.post("/campaigns").respond(200, json=campaign_payload(domain=domain))
+    delete = keitaro_mock.delete(f"/campaigns/{CAMPAIGN_ID}").respond(200, json=campaign_payload())
+    response = await client.post("/api/campaigns", json=BODY)
+    assert response.status_code == 502
+    assert response.json()["context"] == {
+        "campaign_id": CAMPAIGN_ID,
+        "step": "create_campaign",
+        "rolled_back": True,
+    }
+    assert "домен" in response.json()["detail"].lower()
+    assert delete.called
+
+
 async def test_rollback_log_database_failure_is_logged_with_request_id(
     client: httpx.AsyncClient,
     keitaro_mock: KeitaroMock,

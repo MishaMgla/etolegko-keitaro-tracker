@@ -78,9 +78,12 @@ async def create_campaign(input: CreateCampaignIn) -> CampaignCreated:
     input = await _resolve_references(await _validate_input(input))
     campaign = await _create_remote(input)
     client = get_client()
-    step = "create_flow_1"
+    step = "create_campaign"
     acquired = False
     try:
+        if not campaign.domain:
+            raise ValueError("Keitaro вернул кампанию без домена")
+        step = "create_flow_1"
         await campaign_locks.acquire_wait(campaign.id, 2 * get_settings().keitaro_timeout_seconds)
         acquired = True
         flow1 = await client.create_stream(
@@ -175,6 +178,8 @@ async def create_campaign(input: CreateCampaignIn) -> CampaignCreated:
             raise errors.DomainError(
                 "keitaro_error", 502, "Кампания занята синхронизацией", context
             ) from error
+        if step == "create_campaign":
+            raise errors.DomainError("keitaro_error", 502, str(error), context) from error
         raise errors.keitaro_error(context=context) from error
     finally:
         if acquired:
