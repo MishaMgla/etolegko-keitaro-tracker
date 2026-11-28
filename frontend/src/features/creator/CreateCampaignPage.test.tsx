@@ -1,9 +1,15 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { CreateCampaignIn } from '@/api/types';
-import { makeCampaignCreated, makeCampaignView, makeCatalog } from '@/test/factories';
+import {
+  makeApiErrorBody,
+  makeCampaignCreated,
+  makeCampaignView,
+  makeCatalog,
+  TEST_REQUEST_ID,
+} from '@/test/factories';
 import { callsTo, failWith, server } from '@/test/msw';
 import { renderWithProviders } from '@/test/render';
 
@@ -198,5 +204,150 @@ describe('CreateCampaignPage: отправка', () => {
 
     await waitFor(() => expect(submitButton()).toBeEnabled());
     expect(callsTo('POST', '/api/campaigns')).toBe(1);
+  });
+});
+
+describe('CreateCampaignPage: ошибки', () => {
+  it('показывает ошибку 422 `geo.0` у поля гео и убирает её после изменения', async () => {
+    failWith('POST', '/api/campaigns', 422, 'validation_error', {
+      detail: 'Проверьте поля.',
+      errors: [{ field: 'geo.0', message: 'Неизвестный код страны' }],
+    });
+    const { user, geoButton, submitButton, fill } = setup();
+    await fill();
+
+    await user.click(submitButton());
+
+    const geo = screen.getByRole('group', { name: 'Гео' });
+    await waitFor(() => expect(geo).toHaveAccessibleDescription('Неизвестный код страны'));
+    expect(geoButton()).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Убрать Австралия' }));
+    await user.click(geoButton());
+    await user.click(await screen.findByRole('option', { name: /Австрия/ }));
+    await waitFor(() => expect(screen.queryByText('Неизвестный код страны')).not.toBeInTheDocument());
+  });
+
+  it('раскладывает ошибки по всем полям и раскрывает «Дополнительно»', async () => {
+    mockCatalog();
+    failWith('POST', '/api/campaigns', 422, 'validation_error', {
+      errors: [
+        { field: 'name', message: 'Имя занято' },
+        { field: 'geo.0', message: 'Плохая страна' },
+        { field: 'geo.1', message: 'Дубль страны' },
+        { field: 'offer_id', message: 'Оффера нет в каталоге' },
+        { field: 'traffic_source_id', message: 'Источник не найден' },
+      ],
+    });
+    const { user, nameInput, submitButton, select, fill } = setup();
+    await fill();
+
+    await user.click(submitButton());
+
+    await waitFor(() => expect(nameInput()).toHaveAccessibleDescription('Имя занято'));
+    expect(screen.getByRole('group', { name: 'Гео' })).toHaveAccessibleDescription(
+      'Плохая страна; Дубль страны',
+    );
+    expect(screen.getByRole('group', { name: 'Оффер' })).toHaveAccessibleDescription('Оффера нет в каталоге');
+    expect(select('Источник трафика')).toHaveAccessibleDescription('Источник не найден');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('ошибки без своего поля показывает общим блоком', async () => {
+    failWith('POST', '/api/campaigns', 422, 'validation_error', {
+      detail: 'Проверьте запрос.',
+      errors: [
+        { field: 'name', message: 'Имя занято' },
+        { field: '', message: 'Тело запроса не разобрано' },
+      ],
+    });
+    const { user, nameInput, submitButton, fill } = setup();
+    await fill();
+
+    await user.click(submitButton());
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Проверьте запрос.');
+    expect(alert).toHaveTextContent('Тело запроса не разобрано');
+    expect(alert).not.toHaveTextContent('Имя занято');
+    expect(nameInput()).toHaveAccessibleDescription('Имя занято');
+  });
+
+  it('на 502 показывает ID кампании, «откат не выполнен» и копирует полный request_id', async () => {
+    server.use(
+      http.post('/api/campaigns', () =>
+        HttpResponse.json(
+          makeApiErrorBody({
+            code: 'keitaro_error',
+            detail: 'Keitaro вернул ошибку.',
+            context: { campaign_id: 4321, step: 'create_flow_2', rolled_back: false },
+          }),
+          { status: 502 },
+        ),
+      ),
+    );
+    const { user, submitButton, fill } = setup();
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+    await fill();
+
+    await user.click(submitButton());
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Keitaro вернул ошибку.');
+    expect(alert).toHaveTextContent('ID кампании в Keitaro: 4321');
+    expect(alert).toHaveTextContent(/откат не выполнен/);
+    expect(alert).toHaveTextContent(`Код: ${TEST_REQUEST_ID.slice(0, 8)}`);
+    expect(alert).not.toHaveTextContent(TEST_REQUEST_ID);
+    expect(alert).not.toHaveTextContent(/могла быть создана/);
+
+    await user.click(screen.getByRole('button', { name: 'Скопировать код запроса' }));
+    expect(writeText).toHaveBeenCalledWith(TEST_REQUEST_ID);
+    // Форма не сбрасывается: можно повторить.
+    expect(submitButton()).toBeEnabled();
+  });
+
+  it('сообщает о выполненном откате и убирает блок при повторной отправке', async () => {
+    failWith('POST', '/api/campaigns', 502, 'keitaro_error', {
+      context: { campaign_id: 4321, rolled_back: true },
+    });
+    const { user, submitButton, fill } = setup();
+    await fill();
+    await user.click(submitButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Откат выполнен/);
+
+    let release = () => {};
+    mockCreate(new Promise<void>((resolve) => (release = resolve)));
+    await user.click(submitButton());
+
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    release();
+    await waitFor(() => expect(callsTo('POST', '/api/campaigns')).toBe(2));
+  });
+
+  it('предупреждает, что кампания могла быть создана (`may_exist`)', async () => {
+    failWith('POST', '/api/campaigns', 502, 'keitaro_unavailable', {
+      detail: 'Keitaro не ответил.',
+      context: { step: 'create_campaign', may_exist: true },
+    });
+    const { user, submitButton, fill } = setup();
+    await fill();
+
+    await user.click(submitButton());
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/Кампания могла быть создана/);
+    expect(alert).not.toHaveTextContent(/ID кампании|[Оо]ткат/);
+    expect(screen.getByRole('link', { name: 'список кампаний' })).toHaveAttribute('href', '/');
+  });
+
+  it('сообщает о сетевой ошибке', async () => {
+    failWith('POST', '/api/campaigns', 0, 'network_error');
+    const { user, submitButton, fill } = setup();
+    await fill();
+
+    await user.click(submitButton());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Нет связи с сервером');
   });
 });

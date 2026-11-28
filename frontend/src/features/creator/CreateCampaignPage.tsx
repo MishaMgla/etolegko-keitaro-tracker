@@ -2,10 +2,14 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { ChevronDownIcon, Loader2Icon } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
+import { Link } from 'react-router';
 import { z } from 'zod';
 
+import { type ApiError, isApiError } from '@/api/errors';
 import { useCatalog, useCreateCampaign } from '@/api/hooks';
-import type { CatalogItem, CreateCampaignIn } from '@/api/types';
+import type { CatalogItem, CreateCampaignIn, ErrorField } from '@/api/types';
+import { CopyButton } from '@/components/CopyButton';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
@@ -19,6 +23,7 @@ import {
   useFormField,
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
+import { shortRequestId } from '@/lib/format';
 
 import { GeoMultiSelect } from './GeoMultiSelect';
 import { OfferCombobox } from './OfferCombobox';
@@ -54,6 +59,92 @@ const CATALOG_FIELDS = [
 ] as const;
 
 type CatalogFieldName = (typeof CATALOG_FIELDS)[number]['name'];
+
+/** Имя поля из `errors[].field` бэкенда → поле формы. */
+const FORM_FIELD_BY_API_NAME: Record<string, keyof FormInput> = {
+  name: 'name',
+  geo: 'geo',
+  offer_id: 'offer',
+  domain_id: 'domain_id',
+  group_id: 'group_id',
+  traffic_source_id: 'traffic_source_id',
+};
+
+/** Раскладывает ошибки 422 по полям формы (`geo.0` → `geo`); остальные показывает общий блок. */
+function splitErrors(error: ApiError) {
+  const fields = new Map<keyof FormInput, string[]>();
+  const other: ErrorField[] = [];
+  for (const item of error.errors) {
+    const [root] = item.field.split('.');
+    if (error.status !== 422 || !Object.hasOwn(FORM_FIELD_BY_API_NAME, root)) {
+      other.push(item);
+      continue;
+    }
+    const field = FORM_FIELD_BY_API_NAME[root];
+    const messages = fields.get(field) ?? [];
+    if (!messages.includes(item.message)) {
+      fields.set(field, [...messages, item.message]);
+    }
+  }
+  return { fields, other };
+}
+
+/** Что известно о кампании в Keitaro после неудачного создания (`context` ответа 502). */
+function KeitaroOutcome({ context }: { context: ApiError['context'] }) {
+  const { campaign_id: campaignId, rolled_back: rolledBack, may_exist: mayExist } = context;
+  return (
+    <>
+      {typeof campaignId === 'number' && <p>ID кампании в Keitaro: {campaignId}</p>}
+      {rolledBack === true && <p>Откат выполнен: созданная кампания удалена из Keitaro.</p>}
+      {rolledBack === false && (
+        <p className="font-medium">
+          Внимание: откат не выполнен — кампания могла остаться в Keitaro. Проверьте и удалите её вручную.
+        </p>
+      )}
+      {mayExist === true && (
+        <p className="font-medium">
+          Кампания могла быть создана в Keitaro, хотя подтверждения нет. Прежде чем повторять, проверьте{' '}
+          <Link to="/">список кампаний</Link>.
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Ошибка создания, которую нельзя целиком показать у полей. */
+function CreateError({ error }: { error: Error }) {
+  const apiError = isApiError(error) ? error : null;
+  const split = apiError && splitErrors(apiError);
+  if (split && split.fields.size > 0 && split.other.length === 0) {
+    return null;
+  }
+  return (
+    <Alert variant="destructive">
+      <AlertTitle>Не удалось создать кампанию</AlertTitle>
+      <AlertDescription className="space-y-1 break-words">
+        {apiError ? (
+          <>
+            <p>{apiError.detail}</p>
+            {split && split.other.length > 0 && (
+              <ul className="list-inside list-disc">
+                {split.other.map(({ field, message }) => (
+                  <li key={`${field}: ${message}`}>{field ? `${field}: ${message}` : message}</li>
+                ))}
+              </ul>
+            )}
+            <KeitaroOutcome context={apiError.context} />
+            <div className="flex items-center gap-1">
+              <span>Код: {shortRequestId(apiError.requestId)}</span>
+              <CopyButton value={apiError.requestId} label="Скопировать код запроса" />
+            </div>
+          </>
+        ) : (
+          <p>Непредвиденная ошибка. Проверьте список кампаний, прежде чем повторять.</p>
+        )}
+      </AlertDescription>
+    </Alert>
+  );
+}
 
 /** Подпись слева, поле справа; уже 640 px — одна колонка. */
 const ROW_CLASS = 'sm:grid-cols-[9rem_minmax(0,1fr)] sm:items-start sm:gap-x-4';
@@ -142,8 +233,23 @@ export function CreateCampaignPage() {
     };
     try {
       await create.mutateAsync(body);
+    } catch (error) {
+      // Всё, чего нет у полей, покажет `CreateError` по `create.error`.
+      if (isApiError(error)) {
+        showFieldErrors(error);
+      }
     } finally {
       inFlight.current = false;
+    }
+  }
+
+  function showFieldErrors(error: ApiError) {
+    const { fields } = splitErrors(error);
+    for (const [field, messages] of fields) {
+      form.setError(field, { type: 'server', message: messages.join('; ') });
+    }
+    if (CATALOG_FIELDS.some(({ name }) => fields.has(name))) {
+      setAdvancedOpen(true);
     }
   }
 
@@ -282,6 +388,8 @@ export function CreateCampaignPage() {
               })}
             </CollapsibleContent>
           </Collapsible>
+
+          {create.error && <CreateError error={create.error} />}
 
           <Button type="submit" size="lg" className="w-full" disabled={pending}>
             {create.isPending && <Loader2Icon aria-hidden className="animate-spin" />}
