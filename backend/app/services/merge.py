@@ -109,10 +109,7 @@ def _valid_shape(row: object) -> bool:
 
     share = row.get("share")
     return (
-        is_int(row.get("offer_id"))
-        and is_int(row.get("id"))
-        and is_int(share)
-        and 0 <= share <= 100  # type: ignore[operator]
+        is_int(row.get("offer_id")) and is_int(row.get("id")) and is_int(share) and 0 <= share <= 100  # type: ignore[operator]
     )
 
 
