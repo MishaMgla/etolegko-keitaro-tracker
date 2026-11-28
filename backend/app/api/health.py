@@ -1,7 +1,10 @@
 """Проверки живости и готовности."""
 
-from app.api.deps import api_router, stub
+from fastapi import Response
+
+from app.api.deps import api_router
 from app.api.schemas import HealthResponse, ReadyResponse
+from app.services import system
 
 router = api_router(tags=["health"])
 
@@ -17,7 +20,9 @@ async def health() -> HealthResponse:
     response_model=ReadyResponse,
     responses={503: {"model": ReadyResponse, "description": "БД недоступна или ревизия не head"}},
 )
-@stub
-async def ready() -> ReadyResponse:
+async def ready(response: Response) -> ReadyResponse:
     """Готовность: БД доступна и мигрирована."""
-    raise NotImplementedError
+    result = await system.readiness()
+    if result.db != "ok" or result.migrations != "head":
+        response.status_code = 503
+    return result

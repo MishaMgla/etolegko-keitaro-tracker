@@ -4,17 +4,35 @@ import contextlib
 import hashlib
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
 from typing import Any, Literal
 
+from alembic.script import ScriptDirectory
 from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import clock, db
-from app.api.schemas import ErrorSource, ErrorsPage, SystemStatus
+from app.api.schemas import (
+    DatabaseStatus,
+    ErrorSource,
+    ErrorsPage,
+    LastKeitaroCall,
+    ReadyResponse,
+    SystemStatus,
+)
 from app.logging import get_logger, sanitize
 from app.models import ErrorEvent
+from app.queries import get_meta
 
 # Предел длины текстовых полей журнала — в байтах UTF-8 (ограничения `ck_error_events_*`).
 MAX_TEXT_BYTES = 4 * 1024
+# Каталог бэкенда (в образе — /app): рядом с пакетом `app` лежат миграции.
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+MigrationsStatus = Literal["head", "outdated", "unknown"]
 
 _logger = get_logger(__name__)
 
@@ -111,6 +129,78 @@ async def record_error(
                 error_request_id=request_id,
                 exc_info=True,
             )
+
+
+# --- Состояние БД ---
+
+
+@dataclass(frozen=True)
+class _DatabaseState:
+    status: DatabaseStatus
+    # Ревизии из `alembic_version`; пусто — миграции не применялись, None — базу прочитать не удалось.
+    revisions: frozenset[str] | None = None
+    last_keitaro_call: LastKeitaroCall | None = None
+
+
+async def _applied_revisions(session: AsyncSession) -> frozenset[str]:
+    table = await session.scalar(
+        text("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'alembic_version'")
+    )
+    if table is None:
+        return frozenset()
+    return frozenset(await session.scalars(text("SELECT version_num FROM alembic_version")))
+
+
+async def _last_keitaro_call(session: AsyncSession) -> LastKeitaroCall | None:
+    """`meta.last_keitaro_call`; отсутствующее или нечитаемое значение — None."""
+    try:
+        raw = await get_meta(session, "last_keitaro_call")
+        return None if raw is None else LastKeitaroCall.model_validate_json(raw)
+    except Exception:
+        _logger.warning("last_keitaro_call_unreadable", exc_info=True)
+        return None
+
+
+async def _database_state() -> _DatabaseState:
+    try:
+        async with db.read_session() as session:
+            await session.execute(text("SELECT 1"))
+            # `SELECT 1` не читает файл: повреждённая база обнаружится только на этом запросе.
+            revisions = await _applied_revisions(session)
+            last_call = await _last_keitaro_call(session)
+    except Exception:
+        _logger.error("database_unavailable", exc_info=True)
+        return _DatabaseState("unavailable")
+    return _DatabaseState("ok", revisions, last_call)
+
+
+@cache
+def _migration_heads() -> frozenset[str]:
+    """Последние ревизии из скриптов миграций; за время жизни процесса они не меняются."""
+    return frozenset(ScriptDirectory(_BACKEND_DIR / "alembic").get_heads())
+
+
+def _migrations_status(revisions: frozenset[str] | None) -> MigrationsStatus:
+    if revisions is None:
+        return "unknown"
+    try:
+        heads = _migration_heads()
+    except Exception:
+        _logger.error("migration_scripts_unreadable", exc_info=True)
+        return "unknown"
+    if not heads:
+        return "unknown"
+    return "head" if revisions == heads else "outdated"
+
+
+async def readiness() -> ReadyResponse:
+    """Доступность БД и соответствие её схемы последней миграции. Keitaro не вызывается."""
+    state = await _database_state()
+    return ReadyResponse(
+        db=state.status,
+        migrations=_migrations_status(state.revisions),
+        last_keitaro_call=state.last_keitaro_call,
+    )
 
 
 async def status() -> SystemStatus:
