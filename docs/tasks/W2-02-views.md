@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | review |
 | Волна | 2 |
 | Сложность | M |
 | Требования PRD | ED-2, ED-12 (данные), ED-14, ED-15, ED-16, SH-6 (флаг) |
@@ -39,12 +39,12 @@ backend/tests/integration/test_views.py
 
 ## План
 
-- [ ] 1. `stream_view`: `is_offer_stream` (`schema == "landings"`), строки `OfferRow` по `sort_order` с `changed.{membership,pin,share}` и `in_catalog`; не офферный поток → `offers: []`.
-- [ ] 2. Флаги: `dirty`, `changes_count` (членство или pin), `shares_changed`, `share_sum_invalid` (активные есть, сумма ≠ 100, независимо от `dirty`), `active_share_sum`, `normalize_pending`, `readonly_reason` (`deleted_in_keitaro` / `campaign_deleted` / `has_duplicates` / `invalid_remote_state`).
-- [ ] 3. `push`: есть `pending` → `{status:"pending", outcome_unknown, settling_until, started_at}`; `outcome_unknown` также `true`, если `pending`, а ID нет в `campaign_locks.in_flight_pushes`; `settling_until = ambiguous_at + PUSH_SETTLE_SECONDS`.
-- [ ] 4. `last_push_error` из `queries.latest_push_error`.
-- [ ] 5. `campaign_view` — кампания + потоки по `position`.
-- [ ] 6. Тесты, `verify`.
+- [x] 1. `stream_view`: `is_offer_stream` (`schema == "landings"`), строки `OfferRow` по `sort_order` с `changed.{membership,pin,share}` и `in_catalog`; не офферный поток → `offers: []`.
+- [x] 2. Флаги: `dirty`, `changes_count` (членство или pin), `shares_changed`, `share_sum_invalid` (активные есть, сумма ≠ 100, независимо от `dirty`), `active_share_sum`, `normalize_pending`, `readonly_reason` (`deleted_in_keitaro` / `campaign_deleted` / `has_duplicates` / `invalid_remote_state`).
+- [x] 3. `push`: есть `pending` → `{status:"pending", outcome_unknown, settling_until, started_at}`; `outcome_unknown` также `true`, если `pending`, а ID нет в `campaign_locks.in_flight_pushes`; `settling_until = ambiguous_at + PUSH_SETTLE_SECONDS`.
+- [x] 4. `last_push_error` из `queries.latest_push_error`.
+- [x] 5. `campaign_view` — кампания + потоки по `position`.
+- [x] 6. Тесты, `verify`.
 
 ## Тесты
 
@@ -71,10 +71,10 @@ backend/tests/integration/test_views.py
 
 ## Критерии приёмки
 
-- [ ] Все тесты из «Тесты» существуют и проходят.
-- [ ] `verify` проходит целиком.
-- [ ] Изменены только файлы из «Владеет».
-- [ ] Модуль не вызывает Keitaro и не пишет в БД.
+- [x] Все тесты из «Тесты» существуют и проходят.
+- [x] `verify` проходит целиком.
+- [x] Изменены только файлы из «Владеет».
+- [x] Модуль не вызывает Keitaro и не пишет в БД.
 
 ## Блокеры
 
@@ -82,4 +82,9 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+итерация 1: пункт 1 — `stream_view` со строками офферов (имя — снимок из привязки, страны и `in_catalog` из кэша; нет потока → 404), тесты; дальше — флаги
+итерация 1: пункт 2 — флаги потока и `readonly_reason` (приоритет: `campaign_deleted` → `deleted_in_keitaro` → `has_duplicates` → `invalid_remote_state`; у не офферного потока флаги по привязкам нейтральны), тесты; дальше — `push` и `last_push_error`
+итерация 1: пункт 3 — `push` (`in_flight_pushes` снимается и до чтения БД, и после: завершившаяся во время чтения публикация не выглядит брошенной), тесты; дальше — `last_push_error`
+итерация 1: пункт 4 — `last_push_error` из `queries.latest_push_error`; без `error_code`/`error_detail` в записи подставляются код по статусу и текст по коду, тесты; дальше — `campaign_view`
+итерация 1: пункт 5 — `campaign_view` (все потоки по `position`, включая удалённые; нет кампании → 404), тесты на отсутствие записей и вызовов Keitaro; дальше — полный прогон и `verify`
+итерация 1: пункт 6 — `verify` прошёл (56 тестов), `ruff format --check` чист, весь backend — 1057 тестов; критерии приёмки отмечены; дальше — ревью
