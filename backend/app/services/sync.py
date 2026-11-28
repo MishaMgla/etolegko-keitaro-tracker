@@ -30,7 +30,6 @@ from app.queries import (
 from app.services import shares
 from app.services.merge import BindingState, RawStream, RemoteOffer, merge, parse_remote
 from app.services.notices import Notice
-from app.services.push_decision import check_raw
 
 _OFFER_SCHEMA = "landings"
 # Ключ `meta`: когда отправлен последний успешный запрос списка кампаний.
@@ -157,6 +156,9 @@ async def _apply_campaign_list(
     session: AsyncSession, remote: list[KCampaign], requested_at: datetime
 ) -> None:
     """Сохранить ответ `GET /campaigns` и пометить пропавшие из него кампании."""
+    listed_at = await get_meta(session, _LISTED_AT_KEY)
+    if listed_at is not None and datetime.fromisoformat(listed_at) > requested_at:
+        return
     for campaign in remote:
         row = await _upsert_campaign(session, campaign)
         row.listed_at = requested_at
@@ -270,14 +272,13 @@ async def _apply_stream(session: AsyncSession, campaign_id: int, raw: RawStream)
     if raw.schema != _OFFER_SCHEMA and not was_offer_stream:
         return []
 
-    problems = _remote_problems(raw)
+    remote, problems = parse_remote(raw)
     stream.has_duplicates = "duplicates" in problems
     stream.invalid_remote_state = any(problem != "duplicates" for problem in problems)
     if problems:
         # `merge` не вызывается: черновик и база ждут корректного ответа (`merge.parse_remote`).
         return [_stream_invalid(stream)]
 
-    remote, _ = parse_remote(raw)
     return await _merge_stream(session, stream, remote, first_import=first_import)
 
 
@@ -292,14 +293,6 @@ async def _mark_stream_missing(session: AsyncSession, stream: Stream) -> list[No
     if await find_pending(session, stream.id) is not None:
         notices.append(_push_checking(stream))
     return notices
-
-
-def _remote_problems(raw: RawStream) -> list[str]:
-    problems = check_raw(raw)
-    # `check_raw` не смотрит на `id` привязки, а `parse_remote` без него строку не разберёт.
-    if "invalid_shape" not in problems and any(type(row.get("id")) is not int for row in raw.offers):
-        problems.append("invalid_shape")
-    return problems
 
 
 async def _merge_stream(

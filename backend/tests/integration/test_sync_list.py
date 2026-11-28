@@ -227,3 +227,39 @@ async def test_campaign_saved_during_request_is_not_marked_deleted(
     result = await sync.list_campaigns("force")
 
     assert {item.id: item.deleted_in_keitaro for item in result.items} == {1002: False, 1000: False}
+
+
+async def test_late_list_response_does_not_overwrite_newer_result(
+    keitaro_mock: KeitaroMock, clock: ManualClock
+) -> None:
+    keitaro_lists(keitaro_mock, campaign_payload(1000), campaign_payload(1001))
+    await sync.list_campaigns("force")
+    clock.advance(1)
+    started, release = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            started.set()
+            await release.wait()
+            return httpx.Response(200, json=[campaign_payload(1000, name="Старое имя")])
+        return httpx.Response(200, json=[campaign_payload(1001, name="Новое имя")])
+
+    keitaro_mock.get(PATH).mock(side_effect=respond)
+    async with asyncio.timeout(5):
+        old = asyncio.create_task(sync.list_campaigns("force"))
+        try:
+            await started.wait()
+            clock.advance(1)
+            newer = await sync.list_campaigns("force")
+        finally:
+            release.set()
+        late = await old
+
+    assert late == newer
+    assert {item.id: (item.name, item.deleted_in_keitaro) for item in late.items} == {
+        1000: ("Campaign 1000", True), 1001: ("Новое имя", False)
+    }
+    assert late.listed_at == clock.now

@@ -676,6 +676,30 @@ async def test_fetch_problem_responses_keep_local_layers_until_correct_one(
     assert [event.kind for event in await events()] == ["external_change"]
 
 
+async def test_fetch_invalid_row_does_not_block_other_stream(keitaro_mock: KeitaroMock) -> None:
+    async with write_tx() as s:
+        await make_stream(s)
+        await make_binding(s, STREAM_ID, A, status="removed", base_share=50)
+        await make_binding(s, STREAM_ID, B, share=100, pinned=True, base_share=50)
+        await make_stream(s, id=5001, position=3)
+        await make_binding(s, 5001, C, share=100)
+    before = await layers()
+    broken = stream_payload(STREAM_ID, CAMPAIGN_ID)
+    broken["offers"] = [None]
+    mock_list_streams(
+        keitaro_mock, CAMPAIGN_ID,
+        [broken, stream_payload(5001, CAMPAIGN_ID, offers=[(C, "active", 80)])],
+    )
+
+    result = await sync.fetch(CAMPAIGN_ID)
+
+    assert codes(result) == ["stream_invalid"]
+    assert (await get_stream()).invalid_remote_state is True
+    assert await layers() == before
+    assert await layers(5001) == {C: white(80)}
+    assert [event.stream_id for event in await events()] == [5001]
+
+
 async def test_fetch_skips_pending_stream_and_merges_others(keitaro_mock: KeitaroMock) -> None:
     await seed((A, 100))
     async with write_tx() as s:
@@ -739,9 +763,19 @@ async def test_fetch_failure_keeps_data(
 ) -> None:
     if known:
         await seed((A, 100))
+        await apply(raw_stream([(A, "active", 80)]))
+        async with write_tx() as s:
+            campaign = await load_campaign(s, CAMPAIGN_ID)
+            assert campaign is not None
+            campaign.synced = False
     else:
         keitaro_mock.get(CAMPAIGN_PATH).respond(200, json=campaign_payload(CAMPAIGN_ID))
     before = await dump_rows()
+    campaign_before = await get_campaign() if known else None
+    stream_before = await get_stream() if known else None
+    history_before = [
+        {c.name: getattr(event, c.name) for c in StreamEvent.__table__.columns} for event in await events()
+    ]
     route = keitaro_mock.get(STREAMS_PATH)
     if isinstance(failure, Exception):
         route.mock(side_effect=failure)
@@ -758,7 +792,17 @@ async def test_fetch_failure_keeps_data(
         campaign = await load_campaign(s, CAMPAIGN_ID)
     assert (campaign is not None) == known
     if campaign is not None:
-        assert campaign.deleted_in_keitaro is False
+        assert campaign_before is not None and stream_before is not None
+        assert (campaign.synced, campaign.fetched_at, campaign.deleted_in_keitaro) == (
+            campaign_before.synced, campaign_before.fetched_at, campaign_before.deleted_in_keitaro
+        )
+        stream = await get_stream()
+        assert {c.name: getattr(stream, c.name) for c in Stream.__table__.columns} == {
+            c.name: getattr(stream_before, c.name) for c in Stream.__table__.columns
+        }
+    assert [
+        {c.name: getattr(event, c.name) for c in StreamEvent.__table__.columns} for event in await events()
+    ] == history_before
     async with campaign_locks.holding(CAMPAIGN_ID):
         pass
 
