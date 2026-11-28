@@ -6,7 +6,7 @@ from app import db as database
 from app.api.schemas import CreateCampaignIn
 from app.errors import DomainError
 from app.services.creator import _validate_input
-from tests.factories import make_offer
+from tests.factories import make_campaign, make_offer
 
 
 async def test_normalizes_name_and_geo(db: object) -> None:
@@ -208,7 +208,7 @@ async def test_failure_rolls_back_campaign(db: object, monkeypatch: pytest.Monke
 
     async with database.write_tx() as session:
         await make_offer(session, id=42)
-        session.add(Campaign(id=123, name="Imported", alias="abc"))
+        await make_campaign(session, id=123, name="Imported", alias="abc")
 
     class Client:
         deleted: list[int] = []
@@ -268,7 +268,7 @@ async def test_failed_remote_rollback_preserves_local_campaign(
 
     async with database.write_tx() as session:
         await make_offer(session, id=42)
-        session.add(Campaign(id=123, name="Imported", alias="abc"))
+        await make_campaign(session, id=123, name="Imported", alias="abc")
 
     class Client:
         async def create_campaign(self, payload: object) -> KCampaign:
