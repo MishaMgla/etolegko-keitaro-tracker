@@ -50,17 +50,17 @@ MigrationsStatus = Literal["head", "outdated", "unknown"]
 _logger = get_logger(__name__)
 
 
-def _clip(text: str, keep: Literal["head", "tail"] = "head") -> str:
+def _clip(value: str, keep: Literal["head", "tail"] = "head") -> str:
     """Обрезать до `MAX_TEXT_BYTES`, не разрывая символ; одиночные суррогаты заменяются на `?`."""
-    data = text.encode("utf-8", "replace")
+    data = value.encode("utf-8", "replace")
     if len(data) > MAX_TEXT_BYTES:
         data = data[:MAX_TEXT_BYTES] if keep == "head" else data[-MAX_TEXT_BYTES:]
     return data.decode("utf-8", "ignore")
 
 
-def _clean(text: str | None) -> str | None:
+def _clean(value: str | None) -> str | None:
     # Санитайзер — до обрезки: иначе от разрезанного секрета остался бы неузнаваемый кусок.
-    return None if text is None else _clip(sanitize(text))
+    return None if value is None else _clip(sanitize(value))
 
 
 def _without_query(path: str) -> str:
@@ -83,9 +83,9 @@ def _json_context(context: Mapping[str, Any] | None) -> dict[str, Any] | None:
     if context is None:
         return None
     try:
-        text = json.dumps(sanitize(dict(context)), ensure_ascii=False, default=str)
-        text = text.encode("utf-8", "replace").decode("utf-8")
-        loaded: dict[str, Any] = json.loads(text, parse_constant=lambda _: None)
+        dumped = json.dumps(sanitize(dict(context)), ensure_ascii=False, default=str)
+        valid = dumped.encode("utf-8", "replace").decode("utf-8")
+        loaded: dict[str, Any] = json.loads(valid, parse_constant=lambda _: None)
     except Exception:
         return {"error": "context_not_serializable"}
     return loaded
