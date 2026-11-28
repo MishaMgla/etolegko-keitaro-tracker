@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 4 |
 | Сложность | S |
 | Требования PRD | NFR-12 |
@@ -35,7 +35,7 @@ backend/Dockerfile
 
 ## План
 
-- [ ] 1. `scripts/backup.py [--profile P] [--out DIR]`: путь БД из `Settings`, `sqlite3.connect(src).backup(dst)`, имя `backups/<profile>-<YYYYMMDD-HHMMSS>.db`, вывод пути; ошибка, если БД нет.
+- [x] 1. `scripts/backup.py [--profile P] [--out DIR]`: путь БД из `Settings`, `sqlite3.connect(src).backup(dst)`, имя `backups/<profile>-<YYYYMMDD-HHMMSS>.db`, вывод пути; ошибка, если БД нет.
 - [ ] 2. `backend/Dockerfile` копирует `scripts/backup.py` в образ (`/app/scripts/backup.py`). Цель `make backup` (в Docker — через `docker compose exec backend python /app/scripts/backup.py`, локально — напрямую; описать оба в справке скрипта).
 - [ ] 3. Тест, `verify`.
 
@@ -59,8 +59,8 @@ backend/Dockerfile
 
 ## Блокеры
 
-_(пусто)_
+- Docker Compose собирает backend с контекстом `./backend`, поэтому Dockerfile не может скопировать `scripts/backup.py` из корня. Для пункта 2 нужно изменить `docker-compose.yml` (вне «Владеет») и соответствующие пути Dockerfile.
 
 ## Журнал
 
-_(пусто)_
+- итерация 1: реализован SQLite backup и тест WAL и отсутствующей базы; дальше — исправить контекст Docker-сборки и выполнить пункты 2–3.
