@@ -45,3 +45,74 @@ async def test_timeout_waits_before_resending_snapshot(keitaro_mock: KeitaroMock
     clock.advance(31)
     route.mock(side_effect=None, return_value=httpx.Response(200, json=stream_payload(offers=target)))
     assert (await publisher.push(5000, False)).status == "recovered"
+
+
+@pytest.mark.parametrize(
+    ("remote", "error", "status", "flag"),
+    [
+        (None, "stream_readonly", "failed", "deleted_in_keitaro"),
+        (
+            stream_payload(offers=[(18001, "active", 50), (18001, "active", 50)]),
+            "stream_readonly",
+            "conflict",
+            "has_duplicates",
+        ),
+        (
+            stream_payload(offers=[(18001, "weird", 100)]),
+            "stream_readonly",
+            "conflict",
+            "invalid_remote_state",
+        ),
+        (stream_payload(schema="redirect"), "stream_readonly", "conflict", "invalid_remote_state"),
+        (stream_payload(offers=[(18001, "active", 70)]), "push_conflict", "conflict", None),
+    ],
+)
+async def test_recover_rejects_deleted_invalid_or_changed_remote(
+    keitaro_mock: KeitaroMock, remote: dict | None, error: str, status: str, flag: str | None
+) -> None:
+    from sqlalchemy import select
+
+    from app.models import Stream, StreamEvent, StreamPush
+    from app.services import recovery
+
+    async with db.write_tx() as s:
+        await factories.make_stream(s)
+        await factories.make_binding(s, 5000, 18001, share=50, base_share=100)
+        await factories.make_binding(s, 5000, 18002, share=50, base_status="none")
+        push = await factories.make_pending_push(s, 5000)
+        push_id = push.id
+    if remote is None:
+        keitaro_mock.get("/streams/5000").respond(404)
+    else:
+        mock_get_stream(keitaro_mock, remote)
+    with pytest.raises(DomainError) as caught:
+        await recovery.recover(push_id)
+    assert caught.value.code == error
+    async with db.read_session() as s:
+        record = await s.get_one(StreamPush, push_id)
+        stream = await s.get_one(Stream, 5000)
+        assert record.status == status
+        assert record.error_code == (
+            "stream_deleted" if remote is None else "push_conflict" if flag is None else "stream_invalid"
+        )
+        if flag:
+            assert getattr(stream, flag)
+        assert list(await s.scalars(select(StreamEvent).where(StreamEvent.kind == "push"))) == []
+
+
+async def test_recover_unavailable_get_keeps_pending(keitaro_mock: KeitaroMock) -> None:
+    from app.models import StreamPush
+    from app.services import recovery
+
+    async with db.write_tx() as s:
+        await factories.make_stream(s)
+        await factories.make_binding(s, 5000, 18001)
+        push = await factories.make_pending_push(s, 5000)
+        push_id = push.id
+    keitaro_mock.get("/streams/5000").mock(side_effect=httpx.ReadTimeout("timeout"))
+    with pytest.raises(DomainError) as caught:
+        await recovery.recover(push_id)
+    assert caught.value.code == "push_outcome_unknown"
+    async with db.read_session() as s:
+        record = await s.get_one(StreamPush, push_id)
+        assert record.status == "pending" and record.outcome_unknown and record.ambiguous_at is not None
