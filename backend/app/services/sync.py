@@ -1,15 +1,25 @@
 """Fetch: синхронизация кампаний и потоков из Keitaro (`docs/implementation/05-editor-engine.md`)."""
 
-from dataclasses import dataclass
-from typing import Literal
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from typing import Literal, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import clock, errors
 from app.api.schemas import CampaignList
 from app.keitaro.schemas import KCampaign
-from app.models import Campaign
-from app.services.merge import RawStream
+from app.models import Campaign, Stream, StreamEvent, StreamOffer
+from app.observability import get_request_id
+from app.queries import find_pending, load_bindings, load_streams, offers_by_ids
+from app.services import shares
+from app.services.merge import BindingState, RawStream, RemoteOffer, merge, parse_remote
 from app.services.notices import Notice
+from app.services.push_decision import check_raw
+
+_OFFER_SCHEMA = "landings"
+# Поля `Campaign`, которые Keitaro может не прислать: тогда прежнее значение сохраняется.
+_OPTIONAL_CAMPAIGN_FIELDS = ("domain_id", "group_id", "traffic_source_id", "state")
 
 
 @dataclass(frozen=True)
@@ -39,8 +49,29 @@ async def apply_remote_streams(
 
     `campaign` — ответ Keitaro (строка кампании создаётся или обновляется по нему) либо уже
     существующая локальная строка, если Fetch не запрашивал кампанию.
+
+    `raw_streams` — **полный** список потоков кампании: локальные потоки, которых в нём нет, помечаются
+    удалёнными в Keitaro. Черновик читается этой же транзакцией, поэтому локальные правки, сделанные
+    во время HTTP, учтены.
     """
-    raise NotImplementedError
+    row = await _campaign_row(session, campaign)
+    if created_via_wrapper:
+        row.created_via_wrapper = True
+    row.synced = True
+    row.deleted_in_keitaro = False
+    row.fetched_at = clock.now()
+
+    notices: list[Notice] = []
+    local_streams = await load_streams(session, row.id)
+    for raw in raw_streams:
+        notices += await _apply_stream(session, row.id, raw)
+
+    received = {raw.stream_id for raw in raw_streams}
+    for stream in local_streams:
+        if stream.id not in received:
+            notices += await _mark_stream_missing(session, stream)
+
+    return ApplyResult(notices=notices, resend_push_ids=[])
 
 
 async def open_campaign(campaign_id: int) -> None:
@@ -51,3 +82,227 @@ async def open_campaign(campaign_id: int) -> None:
 async def list_campaigns(refresh: Literal["auto", "force"]) -> CampaignList:
     """Список кампаний с обновлением из Keitaro; при его ошибке — кэш и `stale=True`."""
     raise NotImplementedError
+
+
+# --- Кампания ---
+
+
+async def _campaign_row(session: AsyncSession, campaign: KCampaign | Campaign) -> Campaign:
+    """Строка кампании в этой сессии; ответ Keitaro создаёт или обновляет её."""
+    if isinstance(campaign, KCampaign):
+        return await _upsert_campaign(session, campaign)
+    # Переданный объект мог быть прочитан другой сессией и устареть: берётся только его ID.
+    row = await session.get(Campaign, campaign.id)
+    if row is None:
+        raise errors.campaign_not_found(campaign.id)
+    return row
+
+
+async def _upsert_campaign(session: AsyncSession, remote: KCampaign) -> Campaign:
+    row = await session.get(Campaign, remote.id)
+    if row is None:
+        row = Campaign(id=remote.id, created_via_wrapper=False, synced=False, listed_at=clock.now())
+        session.add(row)
+    row.name = remote.name
+    row.alias = remote.alias
+    for field in _OPTIONAL_CAMPAIGN_FIELDS:
+        if field in remote.model_fields_set:
+            setattr(row, field, getattr(remote, field))
+    if "domain" in remote.model_fields_set:
+        row.domain_url = remote.domain
+    row.url = f"{row.domain_url.rstrip('/')}/{row.alias}" if row.domain_url else None
+    row.deleted_in_keitaro = False
+    return row
+
+
+# --- Потоки ---
+
+
+async def _apply_stream(session: AsyncSession, campaign_id: int, raw: RawStream) -> list[Notice]:
+    """Создать или обновить поток и, если он офферный, слить его привязки."""
+    stream = await session.get(Stream, raw.stream_id)
+    first_import = stream is None
+    # «Бывший офферный» поток определяется по состоянию ДО обновления метаданных.
+    was_offer_stream = stream is not None and (
+        stream.schema == _OFFER_SCHEMA
+        or stream.invalid_remote_state
+        or bool(await load_bindings(session, stream.id))
+    )
+    if stream is None:
+        stream = Stream(
+            id=raw.stream_id, has_duplicates=False, invalid_remote_state=False, normalize_pending=False
+        )
+        session.add(stream)
+    stream.campaign_id = campaign_id
+    stream.name = raw.name
+    stream.position = raw.position
+    stream.schema = raw.schema
+    stream.type = raw.type
+    stream.keitaro_state = raw.state
+    stream.deleted_in_keitaro = False
+    stream.fetched_at = clock.now()
+    await session.flush()
+
+    if await find_pending(session, stream.id) is not None:
+        # Исход публикации ещё не разобран: слияние могло бы принять наш же PUT за чужую правку.
+        return [_push_checking(stream)]
+    if raw.schema != _OFFER_SCHEMA and not was_offer_stream:
+        return []
+
+    problems = _remote_problems(raw)
+    stream.has_duplicates = "duplicates" in problems
+    stream.invalid_remote_state = any(problem != "duplicates" for problem in problems)
+    if problems:
+        # `merge` не вызывается: черновик и база ждут корректного ответа (`merge.parse_remote`).
+        return [_stream_invalid(stream)]
+
+    remote, _ = parse_remote(raw)
+    return await _merge_stream(session, stream, remote, first_import=first_import)
+
+
+async def _mark_stream_missing(session: AsyncSession, stream: Stream) -> list[Notice]:
+    """Поток пропал из ответа Keitaro: только чтение, привязки остаются как были."""
+    notices: list[Notice] = []
+    if not stream.deleted_in_keitaro:
+        stream.deleted_in_keitaro = True
+        notices.append(
+            Notice(level="warning", code="stream_deleted", text=f"Поток «{stream.name}» удалён в Keitaro")
+        )
+    if await find_pending(session, stream.id) is not None:
+        notices.append(_push_checking(stream))
+    return notices
+
+
+def _remote_problems(raw: RawStream) -> list[str]:
+    problems = check_raw(raw)
+    # `check_raw` не смотрит на `id` привязки, а `parse_remote` без него строку не разберёт.
+    if "invalid_shape" not in problems and any(type(row.get("id")) is not int for row in raw.offers):
+        problems.append("invalid_shape")
+    return problems
+
+
+async def _merge_stream(
+    session: AsyncSession, stream: Stream, remote: Sequence[RemoteOffer], *, first_import: bool
+) -> list[Notice]:
+    """Слить привязки потока с Keitaro, пересчитать доли и записать `external_change`."""
+    rows = {row.offer_id: row for row in await load_bindings(session, stream.id)}
+    local = [_binding_state(row) for row in rows.values()]
+    catalog = await offers_by_ids(session, (offer.offer_id for offer in remote))
+    names = {offer_id: offer.name for offer_id, offer in catalog.items()}
+    result = merge(local, remote, names, stream.normalize_pending)
+
+    bindings = result.bindings
+    notices: list[Notice] = []
+    if result.needs_recompute:
+        bindings, share_notices = _recompute(bindings)
+        before = {row.offer_id: row.share for row in local}
+        if {row.offer_id: row.share for row in bindings} != before:
+            text = f"Доли пересчитаны после синхронизации: поток «{stream.name}»"
+            notices = [Notice(level="info", code="shares_recomputed", text=text), *share_notices]
+
+    binding_ids = {offer.offer_id: offer.binding_id for offer in remote}
+    for state in bindings:
+        _save_binding(session, stream.id, rows.get(state.offer_id), state, binding_ids.get(state.offer_id))
+
+    # Первый импорт — это появление базы, а не изменение, сделанное в Keitaro поверх нашей.
+    if result.base_changed and not first_import:
+        shares_before, shares_after = _base_shares(local), _base_shares(bindings)
+        changed = shares_before != shares_after
+        session.add(
+            StreamEvent(
+                stream_id=stream.id,
+                kind="external_change",
+                scope="published",
+                shares_before=shares_before if changed else None,
+                shares_after=shares_after if changed else None,
+                details={"changes": result.external_changes},
+                request_id=get_request_id(),
+                created_at=clock.now(),
+            )
+        )
+    await session.flush()
+    return notices
+
+
+def _recompute(bindings: Sequence[BindingState]) -> tuple[list[BindingState], list[Notice]]:
+    result = shares.recompute(
+        [
+            shares.ShareRow(
+                offer_id=row.offer_id,
+                sort_order=row.sort_order,
+                status=cast(Literal["active", "removed", "disabled"], row.status),
+                share=row.share,
+                pinned=row.pinned,
+            )
+            for row in bindings
+        ]
+    )
+    # Долей `disabled` в результате нет: они остаются такими, какими пришли из Keitaro.
+    recomputed = [replace(row, share=result.shares.get(row.offer_id, row.share)) for row in bindings]
+    return recomputed, result.notices
+
+
+def _binding_state(row: StreamOffer) -> BindingState:
+    return BindingState(
+        offer_id=row.offer_id,
+        sort_order=row.sort_order,
+        offer_name=row.offer_name,
+        status=row.status,
+        share=row.share,
+        pinned=row.pinned,
+        base_status=row.base_status,
+        base_share=row.base_share,
+        base_pinned=row.base_pinned,
+    )
+
+
+def _save_binding(
+    session: AsyncSession,
+    stream_id: int,
+    row: StreamOffer | None,
+    state: BindingState,
+    binding_id: int | None,
+) -> None:
+    """Записать итог слияния; неизменившуюся строку не трогать (вместе с её `updated_at`)."""
+    values = {
+        "status": state.status,
+        "share": state.share,
+        "pinned": state.pinned,
+        "base_status": state.base_status,
+        "base_share": state.base_share,
+        "base_pinned": state.base_pinned,
+        "keitaro_binding_id": binding_id,
+    }
+    if row is None:
+        row = StreamOffer(
+            stream_id=stream_id,
+            offer_id=state.offer_id,
+            offer_name=state.offer_name,
+            sort_order=state.sort_order,
+        )
+        session.add(row)
+    elif all(getattr(row, field) == value for field, value in values.items()):
+        return
+    for field, value in values.items():
+        setattr(row, field, value)
+    row.updated_at = clock.now()
+
+
+def _base_shares(bindings: Sequence[BindingState]) -> dict[str, int]:
+    """Доли базы для истории; неопубликованных добавлений в базе нет."""
+    return {str(row.offer_id): row.base_share for row in bindings if row.base_status != "none"}
+
+
+def _push_checking(stream: Stream) -> Notice:
+    text = f"Публикация проверяется: поток «{stream.name}» пока не синхронизирован"
+    return Notice(level="info", code="push_checking", text=text)
+
+
+def _stream_invalid(stream: Stream) -> Notice:
+    reason = (
+        "в Keitaro есть повторяющиеся офферы"
+        if stream.has_duplicates
+        else "состояние в Keitaro не поддерживается"
+    )
+    text = f"Поток «{stream.name}»: {reason} — офферы не синхронизированы, поток только для чтения"
+    return Notice(level="warning", code="stream_invalid", text=text)
