@@ -91,7 +91,12 @@ async def test_timeout_waits_before_resending_snapshot(keitaro_mock: KeitaroMock
     ],
 )
 async def test_recover_rejects_deleted_invalid_or_changed_remote(
-    keitaro_mock: KeitaroMock, remote: dict[str, Any] | None, error: str, status: str, flag: str | None
+    keitaro_mock: KeitaroMock,
+    clock: ManualClock,
+    remote: dict[str, Any] | None,
+    error: str,
+    status: str,
+    flag: str | None,
 ) -> None:
     from sqlalchemy import select
 
@@ -102,8 +107,9 @@ async def test_recover_rejects_deleted_invalid_or_changed_remote(
         await factories.make_stream(s)
         await factories.make_binding(s, 5000, 18001, share=50, base_share=100)
         await factories.make_binding(s, 5000, 18002, share=50, base_status="none")
-        push = await factories.make_pending_push(s, 5000)
+        push = await factories.make_pending_push(s, 5000, ambiguous_at=clock.now)
         push_id = push.id
+    clock.advance(31)
     if remote is None:
         keitaro_mock.get("/streams/5000").respond(404)
     else:
@@ -111,6 +117,8 @@ async def test_recover_rejects_deleted_invalid_or_changed_remote(
     with pytest.raises(DomainError) as caught:
         await recovery.recover(push_id)
     assert caught.value.code == error
+    assert caught.value.http_status == 409
+    assert caught.value.context == ({"reason": flag} if flag else {})
     async with db.read_session() as s:
         record = await s.get_one(StreamPush, push_id)
         stream = await s.get_one(Stream, 5000)
@@ -228,9 +236,96 @@ async def test_resolve_from_list_in_transaction(
             else [{"offer_id": 18001, "state": "active", "share": 100}]
         )
         assert (
-            await recovery.resolve_from_list(session, stream, RawStream(5000, "landings", offers), push)
+            await recovery.resolve_from_list(
+                session, stream, RawStream(5000, "landings", offers), push, read_started_at=clock.now
+            )
             == expected
         )
         assert push.status == ("confirmed" if applied else "pending")
     async with db.read_session() as session:
         assert (await session.get_one(StreamPush, push_id)).status == ("confirmed" if applied else "pending")
+
+
+@pytest.mark.parametrize("applied", [False, True])
+async def test_multiple_puts_wait_before_resolving(
+    keitaro_mock: KeitaroMock, clock: ManualClock, applied: bool
+) -> None:
+    from app.models import StreamPush
+    from app.services import recovery
+
+    async with db.write_tx() as session:
+        await factories.make_stream(session)
+        await factories.make_binding(session, 5000, 18001, share=50, base_share=100)
+        await factories.make_binding(session, 5000, 18002, share=50, base_status="none")
+        push = await factories.make_pending_push(session, 5000, ambiguous_at=clock.now)
+        push.put_count = 2
+        push_id = push.id
+    offers = [(18001, "active", 50), (18002, "active", 50)] if applied else [(18001, "active", 70)]
+    mock_get_stream(keitaro_mock, stream_payload(offers=offers))
+    with pytest.raises(DomainError) as caught:
+        await recovery.recheck(5000)
+    assert caught.value.code == "push_settling"
+    async with db.read_session() as session:
+        assert (await session.get_one(StreamPush, push_id)).status == "pending"
+    clock.advance(31)
+    if applied:
+        assert (await recovery.recheck(5000)).status == "recovered"
+    else:
+        with pytest.raises(DomainError) as caught:
+            await recovery.recheck(5000)
+        assert caught.value.code == "push_conflict"
+    assert not [request for request in keitaro_mock.requests if request.method == "PUT"]
+
+
+async def test_get_started_before_deadline_still_settles(
+    keitaro_mock: KeitaroMock, clock: ManualClock
+) -> None:
+    from app.services import recovery
+
+    async with db.write_tx() as session:
+        await factories.make_stream(session)
+        await factories.make_binding(session, 5000, 18001, share=50, base_share=100)
+        await factories.make_binding(session, 5000, 18002, share=50, base_status="none")
+        push = await factories.make_pending_push(session, 5000, ambiguous_at=clock.now)
+        push_id = push.id
+
+    def delayed(request: httpx.Request) -> httpx.Response:
+        clock.advance(31)
+        return httpx.Response(200, json=stream_payload(offers=[(18001, "active", 100)]))
+
+    keitaro_mock.get("/streams/5000").mock(side_effect=delayed)
+    with pytest.raises(DomainError) as caught:
+        await recovery.recover(push_id)
+    assert caught.value.code == "push_settling"
+    assert not [request for request in keitaro_mock.requests if request.method == "PUT"]
+
+
+async def test_interrupted_resend_restarts_settle(
+    keitaro_mock: KeitaroMock, clock: ManualClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.models import StreamPush
+    from app.services import recovery
+
+    async with db.write_tx() as session:
+        await factories.make_stream(session)
+        await factories.make_binding(session, 5000, 18001, share=50, base_share=100)
+        await factories.make_binding(session, 5000, 18002, share=50, base_status="none")
+        push = await factories.make_pending_push(session, 5000, ambiguous_at=clock.now)
+        push.put_count = 1
+        push_id = push.id
+    mock_get_stream(keitaro_mock, stream_payload(offers=[(18001, "active", 100)]))
+    clock.advance(31)
+
+    async def crash(attempt: Any) -> Any:
+        raise RuntimeError("process interrupted")
+
+    monkeypatch.setattr(publisher, "_send_snapshot", crash)
+    with pytest.raises(RuntimeError, match="process interrupted"):
+        await recovery.recover(push_id)
+    async with db.read_session() as session:
+        push = await session.get_one(StreamPush, push_id)
+        assert push.put_count == 2 and push.ambiguous_at == clock.now
+    with pytest.raises(DomainError) as caught:
+        await recovery.recheck(5000)
+    assert caught.value.code == "push_settling"
+    assert not [request for request in keitaro_mock.requests if request.method == "PUT"]
