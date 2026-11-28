@@ -50,6 +50,7 @@ describe('публикация потока', () => {
     expect(within(dialog).getByText('Трафик этого потока некуда будет отправлять')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Отмена' }));
     expect(callsTo('POST', '/api/streams/11/push')).toBe(0);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Push' })).toHaveFocus());
     await user.click(screen.getByRole('button', { name: 'Push' }));
     dialog = screen.getByRole('alertdialog');
     await user.click(within(dialog).getByRole('button', { name: 'Опубликовать' }));
