@@ -1,0 +1,101 @@
+import json
+
+import httpx
+import pytest
+from fastapi import FastAPI
+
+from app import db
+from app.api.schemas import CampaignCreated
+from tests.factories import make_offer
+from tests.helpers import APP_BASE_URL
+from tests.keitaro_mock import KeitaroMock, campaign_payload, stream_payload
+
+BODY = {
+    "name": "Test",
+    "geo": [" au", "AU", "ro"],
+    "offer_id": 42,
+    "domain_id": 1,
+    "group_id": 2,
+    "traffic_source_id": 3,
+}
+
+
+async def test_create_response(client: httpx.AsyncClient, keitaro_mock: KeitaroMock) -> None:
+    async with db.write_tx() as session:
+        await make_offer(session, id=42)
+    keitaro_mock.post("/campaigns").respond(201, json=campaign_payload())
+    keitaro_mock.post("/streams").mock(
+        side_effect=[
+            httpx.Response(201, json=stream_payload(5001, schema="redirect")),
+            httpx.Response(201, json=stream_payload(5002, offers=[(42, "active", 100)])),
+        ]
+    )
+    response = await client.post("/api/campaigns", json=BODY)
+    assert response.status_code == 201
+    assert set(response.json()) == {"campaign", "url"}
+    result = CampaignCreated.model_validate(response.json())
+    assert result.campaign.id == 1000
+    assert keitaro_mock.calls == [("POST", "/campaigns"), ("POST", "/streams"), ("POST", "/streams")]
+    assert [json.loads(request.content) for request in keitaro_mock.requests] == [
+        {
+            "name": "Test",
+            "domain_id": 1,
+            "group_id": 2,
+            "traffic_source_id": 3,
+            "type": "position",
+            "state": "active",
+        },
+        {
+            "campaign_id": 1000,
+            "name": "Flow 1",
+            "type": "regular",
+            "position": 1,
+            "schema": "redirect",
+            "action_type": "http",
+            "action_payload": "https://google.com",
+            "filters": [{"name": "country", "mode": "accept", "payload": ["AU", "RO"]}],
+        },
+        {
+            "campaign_id": 1000,
+            "name": "Flow 2",
+            "type": "regular",
+            "position": 2,
+            "schema": "landings",
+            "action_type": "http",
+            "offers": [{"offer_id": 42, "share": 100, "state": "active"}],
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    ("change", "field"),
+    [
+        ({"name": " "}, "name"),
+        ({"geo": ["XX"]}, "geo"),
+        ({"geo": []}, "geo"),
+        ({"offer_id": 999}, "offer_id"),
+    ],
+)
+async def test_validation(client: httpx.AsyncClient, change: dict[str, object], field: str) -> None:
+    async with db.write_tx() as session:
+        await make_offer(session, id=42)
+    response = await client.post("/api/campaigns", json=BODY | change)
+    assert response.status_code == 422
+    assert field in [error["field"] for error in response.json()["errors"]]
+
+
+async def test_requires_origin(app: FastAPI, keitaro_mock: KeitaroMock) -> None:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=APP_BASE_URL) as client:
+        response = await client.post("/api/campaigns", json=BODY)
+    assert response.status_code == 403
+    assert keitaro_mock.calls == []
+
+
+async def test_timeout_does_not_retry_or_delete(client: httpx.AsyncClient, keitaro_mock: KeitaroMock) -> None:
+    async with db.write_tx() as session:
+        await make_offer(session, id=42)
+    keitaro_mock.post("/campaigns").mock(side_effect=httpx.ReadTimeout("timeout"))
+    response = await client.post("/api/campaigns", json=BODY)
+    assert response.status_code == 502
+    assert response.json()["context"]["may_exist"] is True
+    assert keitaro_mock.calls == [("POST", "/campaigns")]
