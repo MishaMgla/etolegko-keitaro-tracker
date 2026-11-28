@@ -329,3 +329,24 @@ async def test_interrupted_resend_restarts_settle(
         await recovery.recheck(5000)
     assert caught.value.code == "push_settling"
     assert not [request for request in keitaro_mock.requests if request.method == "PUT"]
+
+
+async def test_recheck_tracks_in_flight_until_failure(keitaro_mock: KeitaroMock, clock: ManualClock) -> None:
+    from app.locks import campaign_locks
+    from app.services import recovery
+
+    async with db.write_tx() as session:
+        await factories.make_stream(session)
+        await factories.make_binding(session, 5000, 18001)
+        push = await factories.make_pending_push(session, 5000, ambiguous_at=clock.now)
+        push_id = push.id
+
+    def unavailable(request: httpx.Request) -> httpx.Response:
+        assert push_id in campaign_locks.in_flight_pushes
+        raise httpx.ReadTimeout("timeout")
+
+    keitaro_mock.get("/streams/5000").mock(side_effect=unavailable)
+    with pytest.raises(DomainError) as caught:
+        await recovery.recheck(5000)
+    assert caught.value.code == "push_outcome_unknown"
+    assert push_id not in campaign_locks.in_flight_pushes
