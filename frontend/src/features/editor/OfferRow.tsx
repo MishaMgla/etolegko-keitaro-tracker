@@ -11,6 +11,7 @@ export interface OfferRowProps {
   row: OfferRowData;
   /** Поток строки: действиям над оффером нужен его `id`. */
   streamId: number;
+  pushError?: boolean;
   /** Точка расширения: кнопки действий над оффером, в последней ячейке строки. */
   actionsSlot?: ReactNode;
 }
@@ -40,7 +41,7 @@ function statusLook({ status, base_status }: OfferRowData): StatusLook {
  *
  * Действия сюда не встроены: их подключают через `actionsSlot`.
  */
-export function OfferRow({ row, streamId, actionsSlot }: OfferRowProps) {
+export function OfferRow({ row, streamId, actionsSlot, pushError }: OfferRowProps) {
   const { label, badgeClass } = statusLook(row);
 
   return (
@@ -52,6 +53,7 @@ export function OfferRow({ row, streamId, actionsSlot }: OfferRowProps) {
       className={cn(
         'max-sm:block max-sm:rounded-lg max-sm:border max-sm:py-1',
         row.status === 'removed' && 'bg-neutral-100 text-neutral-600',
+        pushError && 'bg-red-50',
       )}
     >
       <Cell label="ID">{row.offer_id}</Cell>
@@ -61,6 +63,7 @@ export function OfferRow({ row, streamId, actionsSlot }: OfferRowProps) {
         className="min-w-40 break-words whitespace-normal max-sm:block max-sm:font-medium"
       >
         {row.name || '—'}
+        {pushError && <span className="ml-2 text-red-700">Ошибка публикации</span>}
       </TableCell>
       <Cell label="Страны">{row.countries.join(', ') || '—'}</Cell>
       <Cell label="Доля, %">

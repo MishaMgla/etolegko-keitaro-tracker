@@ -1,9 +1,8 @@
 import { useIsMutating } from '@tanstack/react-query';
 import { type ReactNode, useId, useRef, useState } from 'react';
 
-import { mutationKeys, useStreamAction } from '@/api/hooks';
+import { mutationKeys } from '@/api/hooks';
 import { Button } from '@/components/ui/button';
-import { showApiError } from '@/features/campaigns/show-api-error';
 
 import type { StreamView } from '@/api/types';
 import { Badge } from '@/components/ui/badge';
@@ -15,6 +14,8 @@ import { AddOfferControl } from './AddOfferControl';
 import { OfferRow } from './OfferRow';
 import { HistorySheet } from './HistorySheet';
 import { OfferActions } from './OfferActions';
+import { PushBar } from './PushBar';
+import { StreamBanners } from './StreamBanners';
 
 export interface StreamCardProps {
   stream: StreamView;
@@ -56,6 +57,7 @@ function OffersTable({ stream }: { stream: StreamView }) {
           <OfferRow
             key={row.offer_id}
             row={row}
+            pushError={stream.last_push_error?.offer_id === row.offer_id}
             streamId={stream.id}
             actionsSlot={<OfferActions row={row} streamId={stream.id} disabled={!!stream.readonly_reason} />}
           />
@@ -87,10 +89,7 @@ export function StreamCard({ stream, actionsSlot, bannersSlot, footerSlot }: Str
   const titleId = useId();
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyRef = useRef<HTMLButtonElement>(null);
-  const action = useStreamAction(stream.id);
   const busy = useIsMutating({ mutationKey: mutationKeys.stream(stream.id) }) > 0;
-  const run = (type: 'normalize' | 'cancel') =>
-    action.mutate({ type }, { onError: (error) => showApiError(error, 'Не удалось изменить поток.') });
   // Жёлтым бывает только офферный поток: остальные не редактируются.
   const dirty = stream.is_offer_stream && stream.dirty;
 
@@ -100,7 +99,7 @@ export function StreamCard({ stream, actionsSlot, bannersSlot, footerSlot }: Str
       role="region"
       aria-labelledby={titleId}
       data-stream-id={stream.id}
-      className={cn(dirty && 'bg-yellow-50 ring-yellow-500')}
+      className={cn('max-sm:overflow-visible', dirty && 'bg-yellow-50 ring-yellow-500')}
     >
       <CardContent className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -120,23 +119,6 @@ export function StreamCard({ stream, actionsSlot, bannersSlot, footerSlot }: Str
         </div>
         {stream.is_offer_stream && (
           <div className="flex flex-wrap gap-2">
-            {stream.share_sum_invalid && (
-              <Button
-                type="button"
-                disabled={busy || !!stream.readonly_reason}
-                onClick={() => run('normalize')}
-              >
-                Выровнять доли
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              disabled={!stream.dirty || busy || !!stream.readonly_reason}
-              onClick={() => run('cancel')}
-            >
-              Отменить
-            </Button>
             <Button
               ref={historyRef}
               type="button"
@@ -154,11 +136,13 @@ export function StreamCard({ stream, actionsSlot, bannersSlot, footerSlot }: Str
             />
           </div>
         )}
+        {stream.is_offer_stream && <StreamBanners stream={stream} />}
         {bannersSlot}
         {stream.is_offer_stream && <OffersTable stream={stream} />}
         {stream.is_offer_stream && (
           <AddOfferControl streamId={stream.id} disabled={!!stream.readonly_reason} />
         )}
+        {stream.is_offer_stream && <PushBar stream={stream} />}
         {footerSlot}
       </CardContent>
     </Card>
