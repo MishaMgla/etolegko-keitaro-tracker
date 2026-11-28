@@ -42,7 +42,7 @@ backend/tests/integration/test_views.py
 - [x] 1. `stream_view`: `is_offer_stream` (`schema == "landings"`), строки `OfferRow` по `sort_order` с `changed.{membership,pin,share}` и `in_catalog`; не офферный поток → `offers: []`.
 - [x] 2. Флаги: `dirty`, `changes_count` (членство или pin), `shares_changed`, `share_sum_invalid` (активные есть, сумма ≠ 100, независимо от `dirty`), `active_share_sum`, `normalize_pending`, `readonly_reason` (`deleted_in_keitaro` / `campaign_deleted` / `has_duplicates` / `invalid_remote_state`).
 - [x] 3. `push`: есть `pending` → `{status:"pending", outcome_unknown, settling_until, started_at}`; `outcome_unknown` также `true`, если `pending`, а ID нет в `campaign_locks.in_flight_pushes`; `settling_until = ambiguous_at + PUSH_SETTLE_SECONDS`.
-- [ ] 4. `last_push_error` из `queries.latest_push_error`.
+- [x] 4. `last_push_error` из `queries.latest_push_error`.
 - [ ] 5. `campaign_view` — кампания + потоки по `position`.
 - [ ] 6. Тесты, `verify`.
 
@@ -85,3 +85,4 @@ _(пусто)_
 итерация 1: пункт 1 — `stream_view` со строками офферов (имя — снимок из привязки, страны и `in_catalog` из кэша; нет потока → 404), тесты; дальше — флаги
 итерация 1: пункт 2 — флаги потока и `readonly_reason` (приоритет: `campaign_deleted` → `deleted_in_keitaro` → `has_duplicates` → `invalid_remote_state`; у не офферного потока флаги по привязкам нейтральны), тесты; дальше — `push` и `last_push_error`
 итерация 1: пункт 3 — `push` (`in_flight_pushes` снимается и до чтения БД, и после: завершившаяся во время чтения публикация не выглядит брошенной), тесты; дальше — `last_push_error`
+итерация 1: пункт 4 — `last_push_error` из `queries.latest_push_error`; без `error_code`/`error_detail` в записи подставляются код по статусу и текст по коду, тесты; дальше — `campaign_view`

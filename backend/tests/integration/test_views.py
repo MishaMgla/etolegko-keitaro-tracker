@@ -6,8 +6,8 @@ from typing import Any
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import queries
-from app.api.schemas import OfferRowChanged, StreamView
+from app import errors, queries
+from app.api.schemas import LastPushError, OfferRowChanged, StreamView
 from app.config import Settings, override_settings
 from app.db import read_session, write_tx
 from app.errors import DomainError
@@ -371,3 +371,114 @@ async def test_finished_push_is_not_pending() -> None:
     await _stream_with_pending(status="confirmed")
 
     assert (await _view()).push is None
+
+
+# --- Последняя ошибка публикации ---
+
+
+async def _add_push(status: str, **fields: Any) -> None:
+    async with write_tx() as s:
+        await make_pending_push(s, STREAM_ID, status=status, **fields)
+
+
+async def test_failed_push_reports_offer_to_highlight() -> None:
+    async with write_tx() as s:
+        await make_stream_with_offers(s)
+    await _add_push(
+        "failed",
+        error_code="offer_rejected",
+        error_detail="Keitaro: offer is not acceptable",
+        error_context={"offer_id": 18002},
+    )
+
+    view = await _view()
+
+    assert view.last_push_error == LastPushError(
+        code="offer_rejected", detail="Keitaro: offer is not acceptable", offer_id=18002
+    )
+    assert view.push is None
+
+
+async def test_confirmed_push_clears_last_error() -> None:
+    async with write_tx() as s:
+        await make_stream_with_offers(s)
+    await _add_push("failed", error_code="offer_rejected", error_context={"offer_id": 18002})
+    await _add_push("confirmed")
+
+    assert (await _view()).last_push_error is None
+
+
+async def test_latest_failure_after_confirmed_push_is_reported() -> None:
+    async with write_tx() as s:
+        await make_stream_with_offers(s)
+    await _add_push("confirmed")
+    await _add_push("failed", error_code="keitaro_unavailable")
+    await _add_push("conflict", error_code="push_conflict")
+
+    error = (await _view()).last_push_error
+
+    assert error is not None
+    assert (error.code, error.offer_id) == ("push_conflict", None)
+
+
+async def test_last_error_stays_while_next_push_is_pending() -> None:
+    async with write_tx() as s:
+        await make_stream_with_offers(s)
+    await _add_push("failed", error_code="keitaro_unavailable")
+    await _add_push("pending")
+
+    view = await _view()
+
+    assert view.push is not None
+    assert view.last_push_error is not None
+    assert view.last_push_error.code == "keitaro_unavailable"
+
+
+async def test_other_stream_errors_are_not_reported() -> None:
+    async with write_tx() as s:
+        await make_stream_with_offers(s)
+        await make_stream_with_offers(s, id=5001)
+        await make_pending_push(s, 5001, status="failed", error_code="keitaro_error")
+
+    assert (await _view()).last_push_error is None
+
+
+@pytest.mark.parametrize(
+    ("status", "fields", "code", "detail"),
+    [
+        (
+            "failed",
+            {"error_code": "keitaro_auth_failed"},
+            "keitaro_auth_failed",
+            errors.keitaro_auth_failed().detail,
+        ),
+        ("failed", {"error_code": "stream_deleted"}, "stream_deleted", "Поток удалён в Keitaro"),
+        (
+            "failed",
+            {"error_code": "stream_invalid"},
+            "stream_invalid",
+            "Состояние потока в Keitaro не поддерживается",
+        ),
+        (
+            "failed",
+            {"error_code": "offer_rejected", "error_context": {"offer_id": 18002}},
+            "offer_rejected",
+            errors.offer_rejected(18002).detail,
+        ),
+        ("failed", {"error_code": "offer_rejected"}, "offer_rejected", "Keitaro отклонил оффер"),
+        ("failed", {"error_code": "something_new"}, "something_new", errors.push_failed_retryable().detail),
+        ("failed", {}, "push_failed_retryable", errors.push_failed_retryable().detail),
+        ("conflict", {}, "push_conflict", errors.push_conflict().detail),
+    ],
+)
+async def test_error_without_stored_detail_gets_readable_text(
+    status: str, fields: dict[str, Any], code: str, detail: str
+) -> None:
+    async with write_tx() as s:
+        await make_stream_with_offers(s)
+    await _add_push(status, **fields)
+
+    error = (await _view()).last_push_error
+
+    assert error is not None
+    assert (error.code, error.detail) == (code, detail)

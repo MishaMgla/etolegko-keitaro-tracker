@@ -9,13 +9,36 @@ from datetime import timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import errors, queries
-from app.api.schemas import CampaignView, OfferRow, OfferRowChanged, StreamPushState, StreamView
+from app.api.schemas import (
+    CampaignView,
+    LastPushError,
+    OfferRow,
+    OfferRowChanged,
+    StreamPushState,
+    StreamView,
+)
 from app.config import get_settings
 from app.errors import ReadonlyReason
 from app.locks import campaign_locks
-from app.models import Campaign, Offer, Stream, StreamOffer
+from app.models import Campaign, Offer, Stream, StreamOffer, StreamPush
 
 _OFFER_SCHEMA = "landings"
+
+# Тексты для кодов `stream_pushes.error_code`, если запись не хранит своего `error_detail`.
+_PUSH_ERROR_DETAILS = {
+    error.code: error.detail
+    for error in (
+        errors.push_conflict(),
+        errors.push_failed_retryable(),
+        errors.keitaro_unavailable(),
+        errors.keitaro_error(),
+        errors.keitaro_auth_failed(),
+    )
+} | {
+    "stream_deleted": "Поток удалён в Keitaro",
+    "stream_invalid": "Состояние потока в Keitaro не поддерживается",
+    "offer_rejected": "Keitaro отклонил оффер",
+}
 
 
 async def stream_view(session: AsyncSession, stream_id: int) -> StreamView:
@@ -61,7 +84,7 @@ async def _build_stream(
         share_sum_invalid=bool(active_shares) and active_share_sum != 100,
         active_share_sum=active_share_sum,
         push=await _push_state(session, stream.id, running),
-        last_push_error=None,
+        last_push_error=await _last_push_error(session, stream.id),
         shares_changed=any(row.changed.share for row in rows),
         offers=rows,
     )
@@ -126,3 +149,24 @@ async def _push_state(session: AsyncSession, stream_id: int, running: Set[int]) 
         settling_until=None if push.ambiguous_at is None else push.ambiguous_at + settle,
         started_at=push.created_at,
     )
+
+
+async def _last_push_error(session: AsyncSession, stream_id: int) -> LastPushError | None:
+    """Ошибка последней неудачной публикации, после которой не было подтверждённой."""
+    push = await queries.latest_push_error(session, stream_id)
+    if push is None:
+        return None
+    code = push.error_code or _default_error_code(push)
+    offer_id: int | None = (push.error_context or {}).get("offer_id")
+    detail = push.error_detail
+    if not detail:
+        if code == "offer_rejected" and offer_id is not None:
+            detail = errors.offer_rejected(offer_id).detail
+        else:
+            detail = _PUSH_ERROR_DETAILS.get(code, _PUSH_ERROR_DETAILS[_default_error_code(push)])
+    return LastPushError(code=code, detail=detail, offer_id=offer_id)
+
+
+def _default_error_code(push: StreamPush) -> str:
+    """Код для записи без `error_code`: расхождение с Keitaro или обычный повторяемый сбой."""
+    return "push_conflict" if push.status == "conflict" else "push_failed_retryable"
