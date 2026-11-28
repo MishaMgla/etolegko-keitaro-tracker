@@ -1,9 +1,8 @@
 import { useIsMutating } from '@tanstack/react-query';
 import { type ReactNode, useId, useRef, useState } from 'react';
 
-import { mutationKeys, useStreamAction } from '@/api/hooks';
+import { mutationKeys } from '@/api/hooks';
 import { Button } from '@/components/ui/button';
-import { showApiError } from '@/features/campaigns/show-api-error';
 
 import type { StreamView } from '@/api/types';
 import { Badge } from '@/components/ui/badge';
@@ -16,6 +15,7 @@ import { OfferRow } from './OfferRow';
 import { HistorySheet } from './HistorySheet';
 import { OfferActions } from './OfferActions';
 import { PushBar } from './PushBar';
+import { StreamBanners } from './StreamBanners';
 
 export interface StreamCardProps {
   stream: StreamView;
@@ -88,10 +88,7 @@ export function StreamCard({ stream, actionsSlot, bannersSlot, footerSlot }: Str
   const titleId = useId();
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyRef = useRef<HTMLButtonElement>(null);
-  const action = useStreamAction(stream.id);
   const busy = useIsMutating({ mutationKey: mutationKeys.stream(stream.id) }) > 0;
-  const run = (type: 'normalize') =>
-    action.mutate({ type }, { onError: (error) => showApiError(error, 'Не удалось изменить поток.') });
   // Жёлтым бывает только офферный поток: остальные не редактируются.
   const dirty = stream.is_offer_stream && stream.dirty;
 
@@ -121,15 +118,6 @@ export function StreamCard({ stream, actionsSlot, bannersSlot, footerSlot }: Str
         </div>
         {stream.is_offer_stream && (
           <div className="flex flex-wrap gap-2">
-            {stream.share_sum_invalid && (
-              <Button
-                type="button"
-                disabled={busy || !!stream.readonly_reason}
-                onClick={() => run('normalize')}
-              >
-                Выровнять доли
-              </Button>
-            )}
             <Button
               ref={historyRef}
               type="button"
@@ -147,6 +135,7 @@ export function StreamCard({ stream, actionsSlot, bannersSlot, footerSlot }: Str
             />
           </div>
         )}
+        {stream.is_offer_stream && <StreamBanners stream={stream} />}
         {bannersSlot}
         {stream.is_offer_stream && <OffersTable stream={stream} />}
         {stream.is_offer_stream && (
