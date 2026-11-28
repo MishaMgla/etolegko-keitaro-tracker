@@ -157,6 +157,17 @@ async def test_recover_unavailable_get_keeps_pending(keitaro_mock: KeitaroMock) 
     assert (await recovery.recheck(5000)).status == "recovered"
 
 
+async def test_recheck_without_pending_push() -> None:
+    from app.services import recovery
+
+    async with db.write_tx() as session:
+        await factories.make_stream(session)
+    with pytest.raises(DomainError) as caught:
+        await recovery.recheck(5000)
+    assert caught.value.code == "nothing_to_recheck"
+    assert caught.value.http_status == 409
+
+
 async def test_ambiguous_resend_restarts_settle(keitaro_mock: KeitaroMock, clock: ManualClock) -> None:
     from app.models import StreamPush
     from app.services import recovery
