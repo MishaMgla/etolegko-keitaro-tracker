@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Статус | todo |
+| Статус | in_progress |
 | Волна | 4 |
 | Сложность | M |
 | Требования PRD | ED-9, ED-10, ED-14, ED-15, ED-16, OBS-8 (push) |
@@ -33,7 +33,7 @@ backend/tests/api/test_push_api.py
 
 ## План
 
-- [ ] 1. `push` → `publisher.push(stream_id, confirm_empty)` → `StreamMutationResult`; `recheck` → `recovery.recheck`.
+- [x] 1. `push` → `publisher.push(stream_id, confirm_empty)` → `StreamMutationResult`; `recheck` → `recovery.recheck`.
 - [ ] 2. Метрики: `inc_push` для `ok`, `conflict`, `failed`, `recovered` (подтверждено через восстановление), `outcome_unknown`.
 - [ ] 3. Тесты, `verify`.
 
@@ -72,4 +72,4 @@ _(пусто)_
 
 ## Журнал
 
-_(пусто)_
+итерация 1: подключены push и recheck, добавлен тест восстановления; дальше метрики и остальные тесты, pytest завис в песочнице.

@@ -4,10 +4,10 @@ from typing import Annotated
 
 from fastapi import Query
 
-from app.api.deps import OfferId, StreamId, api_router, error_responses, stub
+from app.api.deps import OfferId, StreamId, api_router, error_responses
 from app.api.schemas import EventsPage, PushRequest, StreamMutationResult, StreamOfferRequest
 from app.db import read_session
-from app.services import editor, views
+from app.services import editor, publisher, recovery, views
 
 router = api_router(tags=["streams"])
 
@@ -75,17 +75,23 @@ async def cancel_changes(stream_id: StreamId) -> StreamMutationResult:
 
 
 @router.post("/api/streams/{id}/push", response_model=StreamMutationResult, responses=_PUSH_ERRORS)
-@stub
 async def push_stream(stream_id: StreamId, body: PushRequest | None = None) -> StreamMutationResult:
     """Опубликовать черновик в Keitaro."""
-    raise NotImplementedError
+    result = await publisher.push(stream_id, body.confirm_empty if body else False)
+    async with read_session() as session:
+        return StreamMutationResult(
+            stream=await views.stream_view(session, result.stream_id), notices=result.notices
+        )
 
 
 @router.post("/api/streams/{id}/push/recheck", response_model=StreamMutationResult, responses=_PUSH_ERRORS)
-@stub
 async def recheck_push(stream_id: StreamId) -> StreamMutationResult:
     """Проверить незавершённую публикацию."""
-    raise NotImplementedError
+    result = await recovery.recheck(stream_id)
+    async with read_session() as session:
+        return StreamMutationResult(
+            stream=await views.stream_view(session, result.stream_id), notices=result.notices
+        )
 
 
 @router.get("/api/streams/{id}/events", response_model=EventsPage, responses=error_responses(404, 422))
